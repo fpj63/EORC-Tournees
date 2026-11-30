@@ -1,0 +1,1721 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CollectePro — Optimisation & Suivi de Tournée</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- Font Awesome pour les icônes -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Leaflet CSS & JS (Cartographie OpenStreetMap sans clé API) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- SheetJS (xlsx) pour import/export Excel & CSV -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            900: '#1e3a8a',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            background-color: #f1f5f9;
+        }
+        /* Style personnalisé pour les marqueurs numérotés Leaflet */
+        .custom-div-icon {
+            background: transparent;
+            border: none;
+        }
+        .marker-pin {
+            width: 32px;
+            height: 32px;
+            border-radius: 50% 50% 50% 0;
+            position: absolute;
+            transform: rotate(-45deg);
+            left: 50%;
+            top: 50%;
+            margin: -16px 0 0 -16px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 3px 6px rgba(0,0,0,0.3);
+            border: 2px solid white;
+        }
+        .marker-pin span {
+            transform: rotate(45deg);
+            color: white;
+            font-weight: 800;
+            font-size: 12px;
+        }
+        /* Animation douce */
+        .fade-in {
+            animation: fadeIn 0.25s ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        /* Masquer scrollbar sur les onglets horizontaux */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased pb-24">
+
+    <!-- ==================== HEADER STICKY ==================== -->
+    <header class="bg-slate-900 text-white sticky top-0 z-40 shadow-lg">
+        <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center space-x-2.5">
+                <div class="bg-blue-600 p-2 rounded-xl shadow-inner">
+                    <i class="fa-solid fa-route text-white text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="font-extrabold text-lg leading-tight tracking-tight">Collecte<span class="text-blue-400">Pro</span></h1>
+                    <p class="text-[11px] text-slate-400 font-medium" id="header-subtitle">Préparation de tournée</p>
+                </div>
+            </div>
+
+            <!-- Compteur de dons en direct -->
+            <div class="flex items-center space-x-3">
+                <div class="bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-xl text-right">
+                    <span class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total Dons</span>
+                    <span class="font-extrabold text-emerald-400 text-base" id="header-total-dons">0 €</span>
+                </div>
+                <button onclick="openResetModal()" title="Réinitialiser la tournée" class="p-2.5 bg-slate-800 hover:bg-rose-600/20 hover:text-rose-400 text-slate-300 rounded-xl transition border border-slate-700">
+                    <i class="fa-solid fa-rotate-right"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Barre de progression globale -->
+        <div class="w-full bg-slate-800 h-1.5">
+            <div id="global-progress-bar" class="bg-emerald-500 h-1.5 transition-all duration-500" style="width: 0%"></div>
+        </div>
+    </header>
+
+    <!-- ==================== NOTIFICATION TOAST ==================== -->
+    <div id="toast-container" class="fixed top-20 left-1/2 transform -translate-x-1/2 z-50 w-11/12 max-w-md pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- ==================== CONTENU PRINCIPAL ==================== -->
+    <main class="max-w-3xl mx-auto px-4 pt-4 space-y-5">
+
+        <!-- Navigation par onglets (Configuration / Tournée / Carte / Bilan) -->
+        <nav class="grid grid-cols-4 gap-1.5 bg-slate-200/80 p-1.5 rounded-2xl shadow-inner">
+            <button onclick="switchTab('setup')" id="tab-setup" class="tab-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition bg-white text-blue-700 shadow-sm">
+                <i class="fa-solid fa-file-import"></i>
+                <span>1. Config</span>
+            </button>
+            <button onclick="switchTab('tour')" id="tab-tour" class="tab-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition text-slate-600 hover:text-slate-900">
+                <i class="fa-solid fa-person-walking"></i>
+                <span>2. Tournée</span>
+            </button>
+            <button onclick="switchTab('map')" id="tab-map" class="tab-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition text-slate-600 hover:text-slate-900">
+                <i class="fa-solid fa-map-location-dot"></i>
+                <span>3. Carte</span>
+            </button>
+            <button onclick="switchTab('summary')" id="tab-summary" class="tab-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition text-slate-600 hover:text-slate-900">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>4. Bilan</span>
+            </button>
+        </nav>
+
+        <!-- =================================================================== -->
+        <!-- VUE 1 : CONFIGURATION & IMPORTATION                                 -->
+        <!-- =================================================================== -->
+        <section id="view-setup" class="space-y-4 fade-in">
+            
+            <!-- Étape A : Position GPS de départ -->
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200/80">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-700 w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-extrabold">A</span>
+                        Point de départ (Position GPS)
+                    </h2>
+                    <span id="gps-badge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                        <i class="fa-solid fa-circle-exclamation mr-1"></i>Non défini
+                    </span>
+                </div>
+
+                <p class="text-xs text-slate-500 mb-3">Votre position actuelle sert de point de départ pour calculer l'itinéraire le plus court.</p>
+
+                <div class="flex flex-col sm:flex-row gap-2.5">
+                    <button onclick="getCurrentLocation()" id="btn-get-gps" class="flex-1 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold py-3.5 px-4 rounded-xl shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition">
+                        <i class="fa-solid fa-location-crosshairs text-lg"></i>
+                        <span>Utiliser ma position GPS</span>
+                    </button>
+                </div>
+
+                <!-- Coordonnées ou saisie manuelle -->
+                <div id="gps-details" class="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <span id="gps-coords-text" class="text-slate-500 font-mono">Aucune coordonnée enregistrée</span>
+                    <button onclick="toggleManualStart()" class="text-blue-600 font-semibold hover:underline text-left sm:text-right">
+                        Saisir une adresse de départ manuellement
+                    </button>
+                </div>
+
+                <div id="manual-start-box" class="hidden mt-3 flex gap-2">
+                    <input type="text" id="manual-start-input" placeholder="Ex: Place de Jaude, Clermont-Ferrand" class="flex-1 border border-slate-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button onclick="geocodeManualStart()" class="bg-slate-800 text-white font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-slate-700">OK</button>
+                </div>
+            </div>
+
+            <!-- Étape B : Importation du fichier -->
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200/80">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-bold text-slate-800 text-base flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-700 w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-extrabold">B</span>
+                        Liste des destinataires
+                    </h2>
+                    <span id="contacts-count-badge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">0 contact</span>
+                </div>
+
+                <!-- Zone de dépôt / sélection fichier -->
+                <label for="file-upload" class="cursor-pointer border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/50 hover:bg-blue-50 rounded-2xl p-6 flex flex-col items-center justify-center text-center transition">
+                    <div class="w-12 h-12 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mb-2 text-xl">
+                        <i class="fa-solid fa-file-arrow-up"></i>
+                    </div>
+                    <span class="font-bold text-blue-900 text-sm">Importer un fichier Excel (.xlsx) ou CSV</span>
+                    <span class="text-xs text-slate-500 mt-1">Colonnes attendues : <strong>Nom</strong> et <strong>Adresse</strong></span>
+                    <input id="file-upload" type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="handleFileUpload(event)">
+                </label>
+
+                <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <button onclick="loadDemoData()" class="text-xs font-semibold text-slate-600 hover:text-blue-600 bg-slate-100 hover:bg-blue-50 px-3 py-2 rounded-lg transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-wand-magic-sparkles text-amber-500"></i>
+                        Charger un exemple de démonstration
+                    </button>
+                    <button onclick="openAddContactModal()" class="text-xs font-semibold text-blue-600 hover:bg-blue-50 px-3 py-2 rounded-lg transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-plus"></i>
+                        Ajouter manuellement
+                    </button>
+                </div>
+
+                <!-- Liste prévisualisation -->
+                <div id="setup-contact-list" class="mt-4 max-h-60 overflow-y-auto divide-y divide-slate-100 border border-slate-100 rounded-xl hidden">
+                    <!-- Injecté par JS -->
+                </div>
+            </div>
+
+            <!-- Étape C : Bouton OPTIMISATION -->
+            <div class="bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl p-5 shadow-lg text-white">
+                <h2 class="font-bold text-base mb-1 flex items-center gap-2">
+                    <i class="fa-solid fa-bolt text-amber-400"></i>
+                    Calcul d'itinéraire & Export
+                </h2>
+                <p class="text-xs text-slate-300 mb-4">Géolocalise chaque adresse, réorganise la liste pour minimiser la distance totale et génère le fichier de tournée optimisée.</p>
+
+                <!-- Barre de progression géocodage -->
+                <div id="geocoding-progress-box" class="hidden mb-4 bg-slate-800/90 p-3 rounded-xl border border-slate-700">
+                    <div class="flex justify-between text-xs font-semibold mb-1.5">
+                        <span id="geocoding-status-text" class="text-blue-300">Géocodage des adresses...</span>
+                        <span id="geocoding-percent" class="text-white">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-700 h-2 rounded-full overflow-hidden">
+                        <div id="geocoding-bar" class="bg-blue-500 h-2 transition-all duration-200" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-3">
+                    <button onclick="runOptimization()" id="btn-optimize" class="flex-1 bg-emerald-500 hover:bg-emerald-600 active:scale-[0.99] text-slate-950 font-extrabold py-4 px-5 rounded-xl shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2.5 text-base transition">
+                        <i class="fa-solid fa-route text-lg"></i>
+                        <span>OPTIMISATION</span>
+                    </button>
+
+                    <button onclick="exportOptimizedTour()" id="btn-export-opt" class="hidden bg-slate-700 hover:bg-slate-600 text-white font-bold py-4 px-4 rounded-xl flex items-center justify-center gap-2 text-sm transition border border-slate-600">
+                        <i class="fa-solid fa-download"></i>
+                        <span>Fichier Tournée (.xlsx)</span>
+                    </button>
+                </div>
+
+                <!-- Lien direct Google Maps depuis Config -->
+                <div id="setup-gmaps-box" class="hidden mt-3 pt-3 border-t border-slate-700/80">
+                    <a id="setup-gmaps-link" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-4 rounded-xl flex items-center justify-center gap-2 text-sm transition shadow">
+                        <i class="fa-brands fa-google"></i>
+                        <span>Ouvrir le trajet dans Google Maps</span>
+                    </a>
+                    <p id="setup-gmaps-note" class="hidden text-[11px] text-amber-300 mt-1.5 text-center"></p>
+                </div>
+            </div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- VUE 2 : TOURNÉE ACTIVE (TERRAIN / MOBILE-FIRST)                     -->
+        <!-- =================================================================== -->
+        <section id="view-tour" class="hidden space-y-4 fade-in">
+
+            <!-- État vide si aucun contact -->
+            <div id="tour-empty-state" class="bg-white rounded-2xl p-8 text-center border border-slate-200 shadow-sm">
+                <div class="w-16 h-16 bg-slate-100 text-slate-400 rounded-full flex items-center justify-center mx-auto mb-3 text-2xl">
+                    <i class="fa-solid fa-clipboard-list"></i>
+                </div>
+                <h3 class="font-bold text-slate-800 text-lg">Aucune tournée chargée</h3>
+                <p class="text-sm text-slate-500 mt-1 mb-4">Importez un fichier d'adresses ou chargez un exemple dans l'onglet Configuration pour démarrer.</p>
+                <button onclick="switchTab('setup')" class="bg-blue-600 text-white font-bold px-5 py-3 rounded-xl text-sm shadow">
+                    Aller à la configuration
+                </button>
+            </div>
+
+            <!-- Interface Active du destinataire en cours -->
+            <div id="tour-active-container" class="hidden space-y-4">
+                
+                <!-- Indicateurs rapides -->
+                <div class="grid grid-cols-3 gap-2">
+                    <div class="bg-white p-3 rounded-2xl border border-slate-200/80 text-center shadow-sm">
+                        <span class="block text-[11px] font-semibold text-slate-400 uppercase">Étape</span>
+                        <span class="font-extrabold text-slate-800 text-lg" id="tour-step-counter">1 / 10</span>
+                    </div>
+                    <div class="bg-white p-3 rounded-2xl border border-slate-200/80 text-center shadow-sm">
+                        <span class="block text-[11px] font-semibold text-slate-400 uppercase">Visités</span>
+                        <span class="font-extrabold text-emerald-600 text-lg" id="tour-visited-counter">0</span>
+                    </div>
+                    <div class="bg-white p-3 rounded-2xl border border-slate-200/80 text-center shadow-sm">
+                        <span class="block text-[11px] font-semibold text-slate-400 uppercase">Restants</span>
+                        <span class="font-extrabold text-amber-600 text-lg" id="tour-remaining-counter">10</span>
+                    </div>
+                </div>
+
+                <!-- Carte principale du Destinataire en cours -->
+                <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-md border-2 border-blue-500/20 relative overflow-hidden">
+                    <!-- Ruban statut -->
+                    <div class="flex items-center justify-between gap-2 mb-3">
+                        <span id="current-status-pill" class="px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-blue-100 text-blue-800">
+                            En cours
+                        </span>
+                        <span id="current-distance-badge" class="text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
+                            <i class="fa-solid fa-location-arrow text-blue-500 mr-1"></i>-- km
+                        </span>
+                    </div>
+
+                    <!-- Identité & Adresse -->
+                    <div class="mb-5">
+                        <h2 id="current-name" class="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight">Nom du destinataire</h2>
+                        <p id="current-address" class="text-base sm:text-lg text-slate-600 font-medium mt-1.5 flex items-start gap-2">
+                            <i class="fa-solid fa-location-dot text-rose-500 mt-1 shrink-0"></i>
+                            <span>Adresse complète</span>
+                        </p>
+                        <p id="current-extra" class="text-xs text-slate-400 mt-2 hidden"></p>
+                    </div>
+
+                    <!-- Encart Don enregistré pour ce destinataire (si > 0) -->
+                    <div id="current-donation-banner" class="hidden mb-5 bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 flex items-center justify-between">
+                        <div class="flex items-center gap-2.5">
+                            <div class="w-9 h-9 rounded-xl bg-emerald-500 text-white flex items-center justify-center font-bold">
+                                <i class="fa-solid fa-hand-holding-heart"></i>
+                            </div>
+                            <div>
+                                <span class="block text-xs font-semibold text-emerald-800">Don enregistré</span>
+                                <span id="current-donation-method" class="text-xs text-emerald-600">Espèces</span>
+                            </div>
+                        </div>
+                        <span id="current-donation-amount" class="text-xl font-extrabold text-emerald-700">20 €</span>
+                    </div>
+
+                    <!-- GROS BOUTONS D'ACTION TERRAIN -->
+                    <div class="space-y-3">
+                        
+                        <!-- Ligne 1 : SUIVANT (Navigation Google Maps) & ARRIVÉ -->
+                        <div class="grid grid-cols-2 gap-3">
+                            <a id="btn-single-gmaps" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer" class="bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-extrabold py-4 px-3 rounded-2xl shadow-md shadow-blue-600/20 flex flex-col items-center justify-center gap-1 transition">
+                                <i class="fa-solid fa-diamond-turn-right text-2xl"></i>
+                                <span class="text-sm sm:text-base">GPS / MAPS</span>
+                                <span class="text-[10px] font-normal text-blue-100">Lancer le trajet</span>
+                            </a>
+
+                            <button onclick="markArrived()" id="btn-arrived" class="bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-extrabold py-4 px-3 rounded-2xl shadow-md shadow-indigo-600/20 flex flex-col items-center justify-center gap-1 transition">
+                                <i class="fa-solid fa-flag-checkered text-2xl"></i>
+                                <span class="text-sm sm:text-base" id="btn-arrived-label">ARRIVÉ</span>
+                                <span class="text-[10px] font-normal text-indigo-100" id="btn-arrived-sub">Confirmer sur place</span>
+                            </button>
+                        </div>
+
+                        <!-- Ligne 2 : Bouton DON -->
+                        <button onclick="openDonationModal()" class="w-full bg-amber-400 hover:bg-amber-500 active:scale-[0.99] text-slate-950 font-extrabold py-4 px-4 rounded-2xl shadow-md shadow-amber-400/25 flex items-center justify-center gap-3 text-lg transition">
+                            <i class="fa-solid fa-euro-sign text-xl bg-slate-950/10 w-9 h-9 rounded-xl flex items-center justify-center"></i>
+                            <span>ENREGISTRER UN DON</span>
+                        </button>
+
+                        <!-- Ligne 3 : PASSER vs VALIDER (OK) -> Passe au suivant -->
+                        <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                            <button onclick="skipCurrentContact()" class="bg-slate-200 hover:bg-slate-300 active:scale-[0.98] text-slate-800 font-extrabold py-4 px-3 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition">
+                                <div class="flex items-center gap-1.5">
+                                    <i class="fa-solid fa-forward-step text-slate-600"></i>
+                                    <span class="text-base">PASSER</span>
+                                </div>
+                                <span class="text-[10px] font-medium text-slate-500">Absent / Non visité</span>
+                            </button>
+
+                            <button onclick="validateCurrentContact()" class="bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-extrabold py-4 px-3 rounded-2xl shadow-md shadow-emerald-600/20 flex flex-col items-center justify-center gap-0.5 transition">
+                                <div class="flex items-center gap-1.5">
+                                    <i class="fa-solid fa-circle-check"></i>
+                                    <span class="text-base">OK / SUIVANT</span>
+                                </div>
+                                <span class="text-[10px] font-medium text-emerald-100">Valider la visite</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Navigation Précédent / Suivant manuel sans valider -->
+                <div class="flex items-center justify-between px-1">
+                    <button onclick="navigateIndex(-1)" class="text-xs font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1.5">
+                        <i class="fa-solid fa-chevron-left"></i> Précédent
+                    </button>
+                    <button onclick="finishTourPrompt()" class="text-xs font-extrabold text-white bg-slate-900 hover:bg-slate-800 px-4 py-2.5 rounded-xl shadow flex items-center gap-1.5">
+                        <i class="fa-solid fa-flag"></i> FIN DE TOURNÉE
+                    </button>
+                    <button onclick="navigateIndex(1)" class="text-xs font-bold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1.5">
+                        Suivant <i class="fa-solid fa-chevron-right"></i>
+                    </button>
+                </div>
+
+                <!-- Liste complète interactive de la tournée -->
+                <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="font-bold text-slate-800 text-sm">Ordre de la tournée</h3>
+                        <span class="text-xs text-slate-400">Touchez une ligne pour y accéder</span>
+                    </div>
+                    <div id="tour-full-list" class="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                        <!-- Injecté par JS -->
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- VUE 3 : CARTE INTERACTIVE                                           -->
+        <!-- =================================================================== -->
+        <section id="view-map" class="hidden space-y-3 fade-in">
+            <div class="bg-white rounded-2xl p-3 shadow-sm border border-slate-200">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
+                    <div class="flex items-center gap-3 text-xs font-semibold">
+                        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-slate-900 inline-block"></span> Départ</span>
+                        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> En cours</span>
+                        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span> Visité</span>
+                        <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> Restant</span>
+                    </div>
+                    <a id="map-gmaps-link" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer" class="text-xs font-bold bg-blue-600 text-white px-3.5 py-2 rounded-xl hover:bg-blue-700 flex items-center gap-1.5 shadow-sm transition">
+                        <i class="fa-brands fa-google"></i> Ouvrir dans Google Maps
+                    </a>
+                </div>
+                <p id="map-gmaps-note" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mb-2">
+                    <i class="fa-solid fa-circle-info mr-1"></i><span></span>
+                </p>
+                <div id="leaflet-map" class="w-full h-[65vh] rounded-xl z-10 bg-slate-100"></div>
+            </div>
+        </section>
+
+        <!-- =================================================================== -->
+        <!-- VUE 4 : FIN DE TOURNÉE & EXPORT EXCEL 3 ONGLETS                     -->
+        <!-- =================================================================== -->
+        <section id="view-summary" class="hidden space-y-4 fade-in">
+            <div class="bg-white rounded-3xl p-6 shadow-md border border-slate-200">
+                <div class="text-center mb-6">
+                    <div class="w-14 h-14 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto mb-3 text-2xl">
+                        <i class="fa-solid fa-file-excel"></i>
+                    </div>
+                    <h2 class="text-xl font-extrabold text-slate-900">Bilan & Export Excel</h2>
+                    <p class="text-xs text-slate-500 mt-1">Générez le classeur complet avec les 3 onglets : VISITE, RESTANT et RECUS.</p>
+                </div>
+
+                <!-- Statistiques clés -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+                    <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-center">
+                        <span class="block text-xs text-slate-400 font-semibold">Total Dons</span>
+                        <span id="sum-total-dons" class="text-2xl font-extrabold text-emerald-600">0 €</span>
+                    </div>
+                    <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-center">
+                        <span class="block text-xs text-slate-400 font-semibold">Visités</span>
+                        <span id="sum-visited" class="text-2xl font-extrabold text-slate-800">0</span>
+                    </div>
+                    <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-center">
+                        <span class="block text-xs text-slate-400 font-semibold">Restants</span>
+                        <span id="sum-remaining" class="text-2xl font-extrabold text-amber-600">0</span>
+                    </div>
+                    <div class="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 text-center">
+                        <span class="block text-xs text-slate-400 font-semibold">Reçus à éditer</span>
+                        <span id="sum-receipts" class="text-2xl font-extrabold text-blue-600">0</span>
+                    </div>
+                </div>
+
+                <!-- Description des 3 onglets générés -->
+                <div class="bg-blue-50/70 border border-blue-100 rounded-2xl p-4 mb-6 space-y-2 text-xs text-slate-700">
+                    <p class="font-bold text-blue-900 mb-1"><i class="fa-solid fa-layer-group mr-1.5"></i>Structure du fichier Excel généré :</p>
+                    <div class="flex items-start gap-2">
+                        <span class="font-mono font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">VISITE</span>
+                        <span>Toutes les personnes visitées, heure de passage, montant du don (€) et mode de paiement.</span>
+                    </div>
+                    <div class="flex items-start gap-2">
+                        <span class="font-mono font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">RESTANT</span>
+                        <span>Toutes les personnes non visitées ou passées avec leur adresse complète.</span>
+                    </div>
+                    <div class="flex items-start gap-2">
+                        <span class="font-mono font-bold bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded">RECUS</span>
+                        <span>Liste prête pour les reçus fiscaux (N° de reçu, Date, Nom, Adresse, Montant, Mode).</span>
+                    </div>
+                </div>
+
+                <!-- Gros bouton Export Final -->
+                <button onclick="exportFinalExcel()" class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold py-4 px-6 rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 text-base transition">
+                    <i class="fa-solid fa-file-arrow-down text-xl"></i>
+                    <span>TERMINER & TÉLÉCHARGER L'EXCEL</span>
+                </button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- MODALE 1 : SAISIE DU DON (€)                                        -->
+    <!-- =================================================================== -->
+    <div id="donation-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl fade-in">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 class="font-extrabold text-lg text-slate-900">Enregistrer un don</h3>
+                    <p id="modal-donor-name" class="text-xs text-slate-500 font-medium">Nom du donateur</p>
+                </div>
+                <button onclick="closeDonationModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center hover:bg-slate-200">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Montants rapides -->
+            <div class="grid grid-cols-4 gap-2 mb-4">
+                <button type="button" onclick="setDonationAmount(5)" class="py-2.5 rounded-xl font-extrabold text-sm bg-slate-100 hover:bg-amber-100 hover:text-amber-900 border border-slate-200 transition">5 €</button>
+                <button type="button" onclick="setDonationAmount(10)" class="py-2.5 rounded-xl font-extrabold text-sm bg-slate-100 hover:bg-amber-100 hover:text-amber-900 border border-slate-200 transition">10 €</button>
+                <button type="button" onclick="setDonationAmount(20)" class="py-2.5 rounded-xl font-extrabold text-sm bg-slate-100 hover:bg-amber-100 hover:text-amber-900 border border-slate-200 transition">20 €</button>
+                <button type="button" onclick="setDonationAmount(50)" class="py-2.5 rounded-xl font-extrabold text-sm bg-slate-100 hover:bg-amber-100 hover:text-amber-900 border border-slate-200 transition">50 €</button>
+            </div>
+
+            <!-- Champ saisie libre -->
+            <div class="relative mb-4">
+                <input type="number" id="donation-input" inputmode="decimal" min="0" step="0.5" placeholder="0" class="w-full text-center text-3xl font-extrabold text-slate-900 bg-slate-50 border-2 border-slate-300 focus:border-amber-500 rounded-2xl py-4 px-10 focus:outline-none">
+                <span class="absolute right-5 top-1/2 -translate-y-1/2 text-2xl font-extrabold text-slate-400">€</span>
+            </div>
+
+            <!-- Mode de paiement -->
+            <div class="mb-5">
+                <label class="block text-xs font-bold text-slate-500 uppercase mb-2">Mode de règlement</label>
+                <div class="grid grid-cols-4 gap-1.5">
+                    <button type="button" onclick="selectPaymentMethod('Espèces')" class="pay-method-btn active py-2.5 px-1.5 rounded-xl text-xs font-bold border-2 border-blue-600 bg-blue-50 text-blue-800 flex items-center justify-center gap-1" data-method="Espèces">
+                        <i class="fa-solid fa-coins"></i> Espèces
+                    </button>
+                    <button type="button" onclick="selectPaymentMethod('Chèque')" class="pay-method-btn py-2.5 px-1.5 rounded-xl text-xs font-bold border-2 border-slate-200 bg-white text-slate-600 flex items-center justify-center gap-1" data-method="Chèque">
+                        <i class="fa-solid fa-money-check"></i> Chèque
+                    </button>
+                    <button type="button" onclick="selectPaymentMethod('CB')" class="pay-method-btn py-2.5 px-1.5 rounded-xl text-xs font-bold border-2 border-slate-200 bg-white text-slate-600 flex items-center justify-center gap-1" data-method="CB">
+                        <i class="fa-solid fa-credit-card"></i> CB
+                    </button>
+                    <button type="button" onclick="selectPaymentMethod('Virement')" class="pay-method-btn py-2.5 px-1.5 rounded-xl text-xs font-bold border-2 border-slate-200 bg-white text-slate-600 flex items-center justify-center gap-1" data-method="Virement">
+                        <i class="fa-solid fa-building-columns"></i> Vir.
+                    </button>
+                </div>
+            </div>
+
+            <!-- Note optionnelle -->
+            <div class="mb-5">
+                <input type="text" id="donation-note" placeholder="Remarque optionnelle (ex: Reçu demandé par mail)" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-blue-500">
+            </div>
+
+            <button onclick="saveDonation()" class="w-full bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold py-4 rounded-2xl shadow-lg text-base transition">
+                ENREGISTRER LE DON
+            </button>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODALE 2 : AJOUTER UN CONTACT MANUELLEMENT                          -->
+    <!-- =================================================================== -->
+    <div id="add-contact-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl fade-in">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="font-extrabold text-lg text-slate-900">Ajouter un destinataire</h3>
+                <button onclick="closeAddContactModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Nom & Prénom *</label>
+                    <input type="text" id="new-contact-name" placeholder="Ex: Jean Dupont" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Adresse complète *</label>
+                    <input type="text" id="new-contact-address" placeholder="Ex: 12 Rue Blatin, 63000 Clermont-Ferrand" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Téléphone / Email (optionnel)</label>
+                    <input type="text" id="new-contact-extra" placeholder="Ex: 06 12 34 56 78" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                </div>
+                <button onclick="addManualContact()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl mt-2">
+                    Ajouter à la liste
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODALE 3 : CONFIRMATION DE RÉINITIALISATION                         -->
+    <!-- =================================================================== -->
+    <div id="reset-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl text-center fade-in">
+            <div class="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h3 class="font-extrabold text-lg text-slate-900">Réinitialiser la tournée ?</h3>
+            <p class="text-xs text-slate-500 mt-1 mb-5">Toutes les adresses importées et les dons enregistrés sur cet appareil seront effacés.</p>
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="closeResetModal()" class="py-3 rounded-xl font-bold text-sm bg-slate-100 text-slate-700">Annuler</button>
+                <button onclick="confirmResetApp()" class="py-3 rounded-xl font-bold text-sm bg-rose-600 text-white">Tout effacer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- JAVASCRIPT : LOGIQUE MÉTIER, OPTIMISATION, CARTE & EXCEL            -->
+    <!-- =================================================================== -->
+    <script>
+        // Clé de stockage localStorage
+        const STORAGE_KEY = 'collecte_pro_state_v1';
+
+        // État global de l'application
+        let appState = {
+            startLocation: null, // { lat, lng, label }
+            contacts: [],        // [{ id, name, address, extra, lat, lng, status: 'pending'|'visited'|'skipped', arrivedAt, donation, paymentMethod, note, distanceFromPrev }]
+            currentIndex: 0,
+            isOptimized: false
+        };
+
+        let selectedPaymentMethod = 'Espèces';
+        let leafletMap = null;
+        let mapMarkersLayer = null;
+
+        // ==================== INITIALISATION ====================
+        window.onload = function() {
+            loadState();
+            renderAll();
+            // Si une tournée optimisée existe déjà, ouvrir directement l'onglet Tournée
+            if (appState.contacts.length > 0 && appState.isOptimized) {
+                switchTab('tour');
+            }
+        };
+
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            } catch (e) {
+                console.error("Erreur sauvegarde localStorage:", e);
+            }
+            updateGoogleMapsLinks();
+        }
+
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') {
+                        appState = {
+                            startLocation: parsed.startLocation || null,
+                            contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
+                            currentIndex: typeof parsed.currentIndex === 'number' ? parsed.currentIndex : 0,
+                            isOptimized: !!parsed.isOptimized
+                        };
+                    }
+                }
+            } catch (e) {
+                console.error("Erreur chargement localStorage:", e);
+            }
+        }
+
+        // ==================== NOTIFICATIONS TOAST ====================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const colors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warning: 'bg-amber-500 text-slate-950',
+                info: 'bg-slate-900 text-white'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `${colors[type] || colors.info} px-4 py-3 rounded-2xl shadow-xl text-xs sm:text-sm font-bold flex items-center justify-between gap-2 fade-in pointer-events-auto`;
+            toast.innerHTML = `<span>${message}</span>`;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.3s';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        // ==================== NAVIGATION ONGLETS ====================
+        function switchTab(tabName) {
+            const tabs = ['setup', 'tour', 'map', 'summary'];
+            tabs.forEach(t => {
+                const view = document.getElementById(`view-${t}`);
+                const btn = document.getElementById(`tab-${t}`);
+                if (view) view.classList.toggle('hidden', t !== tabName);
+                if (btn) {
+                    if (t === tabName) {
+                        btn.className = "tab-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition bg-white text-blue-700 shadow-sm";
+                    } else {
+                        btn.className = "tab-btn py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1.5 transition text-slate-600 hover:text-slate-900";
+                    }
+                }
+            });
+
+            if (tabName === 'map') {
+                setTimeout(() => initOrUpdateMap(), 120);
+            } else if (tabName === 'summary') {
+                updateSummaryView();
+            } else if (tabName === 'tour') {
+                renderTourView();
+            }
+        }
+
+        // ==================== POSITION GPS & DÉPART MANUEL ====================
+        function getCurrentLocation() {
+            if (!navigator.geolocation) {
+                showToast("La géolocalisation n'est pas supportée par votre navigateur.", "error");
+                return;
+            }
+            const btn = document.getElementById('btn-get-gps');
+            const originalHTML = btn.innerHTML;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-lg"></i><span>Recherche GPS...</span>`;
+            btn.disabled = true;
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    appState.startLocation = {
+                        lat: pos.coords.latitude,
+                        lng: pos.coords.longitude,
+                        label: "Ma position GPS actuelle"
+                    };
+                    saveState();
+                    updateGpsUI();
+                    btn.innerHTML = originalHTML;
+                    btn.disabled = false;
+                    showToast("Position GPS enregistrée !", "success");
+                },
+                (err) => {
+                    console.warn("Erreur GPS:", err);
+                    btn.innerHTML = originalHTML;
+                    btn.disabled = false;
+                    showToast("Impossible d'obtenir le GPS. Saisissez une adresse manuellement.", "warning");
+                    document.getElementById('manual-start-box').classList.remove('hidden');
+                },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        }
+
+        function toggleManualStart() {
+            const box = document.getElementById('manual-start-box');
+            if (box) box.classList.toggle('hidden');
+        }
+
+        async function geocodeManualStart() {
+            const input = document.getElementById('manual-start-input');
+            const addr = input.value.trim();
+            if (!addr) {
+                showToast("Veuillez saisir une adresse de départ.", "warning");
+                return;
+            }
+            showToast("Recherche de l'adresse de départ...", "info");
+            const coords = await geocodeAddress(addr);
+            if (coords) {
+                appState.startLocation = {
+                    lat: coords.lat,
+                    lng: coords.lng,
+                    label: addr
+                };
+                saveState();
+                updateGpsUI();
+                document.getElementById('manual-start-box').classList.add('hidden');
+                showToast("Adresse de départ définie !", "success");
+            } else {
+                showToast("Adresse de départ introuvable.", "error");
+            }
+        }
+
+        function updateGpsUI() {
+            const badge = document.getElementById('gps-badge');
+            const coordsText = document.getElementById('gps-coords-text');
+            if (!badge || !coordsText) return;
+
+            if (appState.startLocation) {
+                badge.className = "text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
+                badge.innerHTML = `<i class="fa-solid fa-circle-check mr-1"></i>Défini`;
+                coordsText.textContent = `${appState.startLocation.label} (${appState.startLocation.lat.toFixed(4)}, ${appState.startLocation.lng.toFixed(4)})`;
+            } else {
+                badge.className = "text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800";
+                badge.innerHTML = `<i class="fa-solid fa-circle-exclamation mr-1"></i>Non défini`;
+                coordsText.textContent = "Aucune coordonnée enregistrée";
+            }
+        }
+
+        // ==================== IMPORTATION FICHIER & CONTACTS ====================
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+
+                    if (!rows || rows.length === 0) {
+                        showToast("Le fichier semble vide.", "error");
+                        return;
+                    }
+
+                    const imported = [];
+                    rows.forEach((row, index) => {
+                        const keys = Object.keys(row);
+                        const nameKey = keys.find(k => /nom|name|client|donateur|personne/i.test(k)) || keys[0];
+                        const addrKey = keys.find(k => /adresse|address|rue|lieu|domicile/i.test(k)) || keys[1];
+                        const extraKey = keys.find(k => /tel|phone|mail|email|info|remarque|note/i.test(k));
+
+                        const name = String(row[nameKey] || "").trim();
+                        const address = String(row[addrKey] || "").trim();
+                        const extra = extraKey ? String(row[extraKey] || "").trim() : "";
+
+                        if (name && address) {
+                            imported.push({
+                                id: Date.now() + index,
+                                name,
+                                address,
+                                extra,
+                                lat: null,
+                                lng: null,
+                                status: 'pending',
+                                arrivedAt: null,
+                                donation: 0,
+                                paymentMethod: 'Espèces',
+                                note: '',
+                                distanceFromPrev: null
+                            });
+                        }
+                    });
+
+                    if (imported.length === 0) {
+                        showToast("Aucune ligne valide (Nom + Adresse) trouvée.", "error");
+                        return;
+                    }
+
+                    appState.contacts = imported;
+                    appState.currentIndex = 0;
+                    appState.isOptimized = false;
+                    saveState();
+                    renderAll();
+                    showToast(`${imported.length} destinataires importés !`, "success");
+                } catch (err) {
+                    console.error("Erreur lecture fichier:", err);
+                    showToast("Erreur lors de la lecture du fichier Excel/CSV.", "error");
+                }
+            };
+            reader.readAsArrayBuffer(file);
+            event.target.value = '';
+        }
+
+        function loadDemoData() {
+            appState.startLocation = {
+                lat: 45.7772,
+                lng: 3.0870,
+                label: "Place de Jaude, Clermont-Ferrand"
+            };
+
+            const demo = [
+                { name: "Marie Laurent", address: "12 Rue Blatin, 63000 Clermont-Ferrand", extra: "06 11 22 33 44" },
+                { name: "Jean-Pierre Morel", address: "5 Avenue des États-Unis, 63000 Clermont-Ferrand", extra: "Interphone B" },
+                { name: "Sophie Bernard", address: "28 Boulevard Desaix, 63000 Clermont-Ferrand", extra: "" },
+                { name: "Lucie Petit", address: "14 Rue du Port, 63000 Clermont-Ferrand", extra: "Code 4589" },
+                { name: "Michel Roux", address: "3 Place de la Victoire, 63000 Clermont-Ferrand", extra: "" },
+                { name: "Claire Fontaine", address: "42 Avenue Julien, 63000 Clermont-Ferrand", extra: "06 99 88 77 66" }
+            ];
+
+            appState.contacts = demo.map((d, idx) => ({
+                id: Date.now() + idx,
+                name: d.name,
+                address: d.address,
+                extra: d.extra,
+                lat: null,
+                lng: null,
+                status: 'pending',
+                arrivedAt: null,
+                donation: 0,
+                paymentMethod: 'Espèces',
+                note: '',
+                distanceFromPrev: null
+            }));
+
+            appState.currentIndex = 0;
+            appState.isOptimized = false;
+            saveState();
+            renderAll();
+            showToast("Données de démonstration chargées ! Cliquez sur OPTIMISATION.", "success");
+        }
+
+        function openAddContactModal() {
+            document.getElementById('new-contact-name').value = '';
+            document.getElementById('new-contact-address').value = '';
+            document.getElementById('new-contact-extra').value = '';
+            document.getElementById('add-contact-modal').classList.remove('hidden');
+        }
+
+        function closeAddContactModal() {
+            document.getElementById('add-contact-modal').classList.add('hidden');
+        }
+
+        function addManualContact() {
+            const name = document.getElementById('new-contact-name').value.trim();
+            const address = document.getElementById('new-contact-address').value.trim();
+            const extra = document.getElementById('new-contact-extra').value.trim();
+
+            if (!name || !address) {
+                showToast("Le nom et l'adresse sont obligatoires.", "warning");
+                return;
+            }
+
+            appState.contacts.push({
+                id: Date.now(),
+                name,
+                address,
+                extra,
+                lat: null,
+                lng: null,
+                status: 'pending',
+                arrivedAt: null,
+                donation: 0,
+                paymentMethod: 'Espèces',
+                note: '',
+                distanceFromPrev: null
+            });
+
+            saveState();
+            renderAll();
+            closeAddContactModal();
+            showToast("Destinataire ajouté !", "success");
+        }
+
+        // ==================== GÉOCODAGE & ALGORITHME D'OPTIMISATION ====================
+        async function geocodeAddress(address) {
+            // 1. Priorité à l'API Adresse officielle française (ultra-rapide, précise, sans limite stricte)
+            try {
+                const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(address)}&limit=1`;
+                const frResp = await fetch(frUrl);
+                if (frResp.ok) {
+                    const frData = await frResp.json();
+                    if (frData && frData.features && frData.features.length > 0) {
+                        const [lng, lat] = frData.features[0].geometry.coordinates;
+                        return { lat: parseFloat(lat), lng: parseFloat(lng), viaFrenchApi: true };
+                    }
+                }
+            } catch (e) {
+                console.warn("Fallback vers Nominatim:", e);
+            }
+
+            // 2. Fallback international via Nominatim
+            try {
+                const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(address)}`;
+                const response = await fetch(url, {
+                    headers: { 'Accept-Language': 'fr' }
+                });
+                const data = await response.json();
+                if (data && data.length > 0) {
+                    return {
+                        lat: parseFloat(data[0].lat),
+                        lng: parseFloat(data[0].lon),
+                        viaFrenchApi: false
+                    };
+                }
+                return null;
+            } catch (e) {
+                console.error("Erreur géocodage:", e);
+                return null;
+            }
+        }
+
+        // Calcul de distance Haversine en km
+        function haversineKm(lat1, lon1, lat2, lon2) {
+            const R = 6371;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+        }
+
+        async function runOptimization() {
+            if (appState.contacts.length === 0) {
+                showToast("Importez d'abord une liste de destinataires.", "warning");
+                return;
+            }
+
+            const btn = document.getElementById('btn-optimize');
+            const progressBox = document.getElementById('geocoding-progress-box');
+            const progressBar = document.getElementById('geocoding-bar');
+            const progressPercent = document.getElementById('geocoding-percent');
+            const statusText = document.getElementById('geocoding-status-text');
+
+            btn.disabled = true;
+            btn.classList.add('opacity-60');
+            progressBox.classList.remove('hidden');
+
+            let geocodedCount = 0;
+            const total = appState.contacts.length;
+
+            for (let i = 0; i < total; i++) {
+                const c = appState.contacts[i];
+                const pct = Math.round(((i + 1) / total) * 100);
+                progressBar.style.width = `${pct}%`;
+                progressPercent.textContent = `${pct}%`;
+                statusText.textContent = `Localisation (${i + 1}/${total}) : ${c.name}`;
+
+                if (c.lat === null || c.lng === null) {
+                    const coords = await geocodeAddress(c.address);
+                    if (coords) {
+                        c.lat = coords.lat;
+                        c.lng = coords.lng;
+                        geocodedCount++;
+                    }
+                    const delay = coords && coords.viaFrenchApi ? 120 : 650;
+                    await new Promise(r => setTimeout(r, delay));
+                } else {
+                    geocodedCount++;
+                }
+            }
+
+            // Si toujours pas de point de départ GPS, prendre le premier contact géolocalisé
+            if (!appState.startLocation) {
+                const firstValid = appState.contacts.find(c => c.lat !== null && c.lng !== null);
+                if (firstValid) {
+                    appState.startLocation = {
+                        lat: firstValid.lat,
+                        lng: firstValid.lng,
+                        label: `Départ (${firstValid.address})`
+                    };
+                    updateGpsUI();
+                }
+            }
+
+            // Séparer les contacts géolocalisés des non localisés
+            const validContacts = appState.contacts.filter(c => c.lat !== null && c.lng !== null);
+            const invalidContacts = appState.contacts.filter(c => c.lat === null || c.lng === null);
+
+            if (validContacts.length > 0 && appState.startLocation) {
+                // 1. Heuristique du Plus Proche Voisin depuis le départ
+                const ordered = [];
+                const pool = [...validContacts];
+                let curLat = appState.startLocation.lat;
+                let curLng = appState.startLocation.lng;
+
+                while (pool.length > 0) {
+                    let bestIdx = 0;
+                    let bestDist = Infinity;
+                    for (let i = 0; i < pool.length; i++) {
+                        const d = haversineKm(curLat, curLng, pool[i].lat, pool[i].lng);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            bestIdx = i;
+                        }
+                    }
+                    const chosen = pool.splice(bestIdx, 1)[0];
+                    ordered.push(chosen);
+                    curLat = chosen.lat;
+                    curLng = chosen.lng;
+                }
+
+                // 2. Amélioration 2-opt pour décroiser le parcours
+                let improved = true;
+                while (improved && ordered.length > 3) {
+                    improved = false;
+                    for (let i = 0; i < ordered.length - 2; i++) {
+                        for (let j = i + 2; j < ordered.length; j++) {
+                            const prevLat = i === 0 ? appState.startLocation.lat : ordered[i - 1].lat;
+                            const prevLng = i === 0 ? appState.startLocation.lng : ordered[i - 1].lng;
+                            const dCurrent = haversineKm(prevLat, prevLng, ordered[i].lat, ordered[i].lng) +
+                                             haversineKm(ordered[j - 1].lat, ordered[j - 1].lng, ordered[j].lat, ordered[j].lng);
+                            const dNew = haversineKm(prevLat, prevLng, ordered[j - 1].lat, ordered[j - 1].lng) +
+                                         haversineKm(ordered[i].lat, ordered[i].lng, ordered[j].lat, ordered[j].lng);
+                            if (dNew < dCurrent - 0.01) {
+                                const segment = ordered.slice(i, j).reverse();
+                                ordered.splice(i, j - i, ...segment);
+                                improved = true;
+                            }
+                        }
+                    }
+                }
+
+                // Calculer la distance entre chaque étape consécutive
+                let pLat = appState.startLocation.lat;
+                let pLng = appState.startLocation.lng;
+                ordered.forEach(c => {
+                    c.distanceFromPrev = haversineKm(pLat, pLng, c.lat, c.lng);
+                    pLat = c.lat;
+                    pLng = c.lng;
+                });
+
+                appState.contacts = [...ordered, ...invalidContacts];
+            }
+
+            appState.isOptimized = true;
+            appState.currentIndex = 0;
+            saveState();
+            renderAll();
+
+            btn.disabled = false;
+            btn.classList.remove('opacity-60');
+            progressBox.classList.add('hidden');
+            document.getElementById('btn-export-opt').classList.remove('hidden');
+
+            // Génération automatique du fichier de tournée optimisée
+            exportOptimizedTour();
+
+            showToast(`Tournée optimisée (${geocodedCount}/${total} adresses localisées) !`, "success");
+        }
+
+        // ==================== ACTIONS DE TOURNÉE ACTIVE & LIENS GOOGLE MAPS ====================
+        function getCurrentContact() {
+            if (!appState.contacts || appState.contacts.length === 0) return null;
+            if (appState.currentIndex >= appState.contacts.length) {
+                appState.currentIndex = appState.contacts.length - 1;
+            }
+            if (appState.currentIndex < 0) appState.currentIndex = 0;
+            return appState.contacts[appState.currentIndex];
+        }
+
+        // Mise à jour dynamique des balises <a> natives Google Maps (évite tout blocage de popup)
+        function updateGoogleMapsLinks() {
+            // 1. Lien individuel (Onglet 2. Tournée -> Destinataire en cours)
+            const singleLink = document.getElementById('btn-single-gmaps');
+            const current = getCurrentContact();
+            if (singleLink) {
+                if (current) {
+                    const dest = encodeURIComponent(current.address);
+                    singleLink.href = `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`;
+                } else {
+                    singleLink.href = 'https://www.google.com/maps';
+                }
+            }
+
+            // 2. Lien itinéraire multi-étapes (Onglet 3. Carte & Onglet 1. Config)
+            const mapLink = document.getElementById('map-gmaps-link');
+            const mapNote = document.getElementById('map-gmaps-note');
+            const setupBox = document.getElementById('setup-gmaps-box');
+            const setupLink = document.getElementById('setup-gmaps-link');
+            const setupNote = document.getElementById('setup-gmaps-note');
+
+            const pending = appState.contacts.filter(c => c.status !== 'visited');
+            const list = pending.length > 0 ? pending : appState.contacts;
+
+            if (list.length === 0) {
+                if (setupBox) setupBox.classList.add('hidden');
+                if (mapLink) mapLink.href = 'https://www.google.com/maps';
+                if (mapNote) mapNote.classList.add('hidden');
+                return;
+            }
+
+            // Limite Google Maps : 1 origin + max 9 waypoints + 1 destination = 10 arrêts max
+            const slice = list.slice(0, 10);
+            const destination = encodeURIComponent(slice[slice.length - 1].address);
+            const waypoints = slice.slice(0, -1).map(c => encodeURIComponent(c.address)).join('|');
+
+            let url = `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`;
+            if (waypoints) {
+                url += `&waypoints=${waypoints}`;
+            }
+            if (appState.startLocation) {
+                url += `&origin=${appState.startLocation.lat},${appState.startLocation.lng}`;
+            }
+
+            if (mapLink) mapLink.href = url;
+            if (setupLink) setupLink.href = url;
+            if (setupBox) setupBox.classList.remove('hidden');
+
+            const limitMsg = `Affiche les 10 prochains arrêts dans Google Maps (sur ${list.length} restants) ; les suivants se chargeront automatiquement au fur et à mesure.`;
+            if (list.length > 10) {
+                if (mapNote) {
+                    mapNote.querySelector('span').textContent = limitMsg;
+                    mapNote.classList.remove('hidden');
+                }
+                if (setupNote) {
+                    setupNote.textContent = limitMsg;
+                    setupNote.classList.remove('hidden');
+                }
+            } else {
+                if (mapNote) mapNote.classList.add('hidden');
+                if (setupNote) setupNote.classList.add('hidden');
+            }
+        }
+
+        // Bouton ARRIVÉ
+        function markArrived() {
+            const current = getCurrentContact();
+            if (!current) return;
+            const now = new Date();
+            current.arrivedAt = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            saveState();
+            renderTourView();
+            showToast(`Arrivée confirmée à ${current.arrivedAt}`, "success");
+        }
+
+        // Modale DON
+        function openDonationModal() {
+            const current = getCurrentContact();
+            if (!current) return;
+            document.getElementById('modal-donor-name').textContent = current.name;
+            document.getElementById('donation-input').value = current.donation > 0 ? current.donation : '';
+            document.getElementById('donation-note').value = current.note || '';
+            selectPaymentMethod(current.paymentMethod || 'Espèces');
+            document.getElementById('donation-modal').classList.remove('hidden');
+        }
+
+        function closeDonationModal() {
+            document.getElementById('donation-modal').classList.add('hidden');
+        }
+
+        function setDonationAmount(amount) {
+            document.getElementById('donation-input').value = amount;
+        }
+
+        function selectPaymentMethod(method) {
+            selectedPaymentMethod = method;
+            document.querySelectorAll('.pay-method-btn').forEach(btn => {
+                if (btn.dataset.method === method) {
+                    btn.className = "pay-method-btn active py-2.5 px-1.5 rounded-xl text-xs font-bold border-2 border-blue-600 bg-blue-50 text-blue-800 flex items-center justify-center gap-1";
+                } else {
+                    btn.className = "pay-method-btn py-2.5 px-1.5 rounded-xl text-xs font-bold border-2 border-slate-200 bg-white text-slate-600 flex items-center justify-center gap-1";
+                }
+            });
+        }
+
+        function saveDonation() {
+            const current = getCurrentContact();
+            if (!current) return;
+
+            const rawVal = parseFloat(document.getElementById('donation-input').value);
+            current.donation = isNaN(rawVal) || rawVal < 0 ? 0 : rawVal;
+            current.paymentMethod = selectedPaymentMethod;
+            current.note = document.getElementById('donation-note').value.trim();
+
+            if (!current.arrivedAt) {
+                current.arrivedAt = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            }
+
+            saveState();
+            renderAll();
+            closeDonationModal();
+            showToast(`Don de ${current.donation} € enregistré !`, "success");
+        }
+
+        // Bouton OK / SUIVANT : valide la visite et avance au suivant
+        function validateCurrentContact() {
+            const current = getCurrentContact();
+            if (!current) return;
+
+            current.status = 'visited';
+            if (!current.arrivedAt) {
+                current.arrivedAt = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            }
+
+            advanceToNextPending();
+            saveState();
+            renderAll();
+            showToast(`${current.name} validé !`, "success");
+        }
+
+        // Bouton PASSER : laisse dans les restants et passe au suivant
+        function skipCurrentContact() {
+            const current = getCurrentContact();
+            if (!current) return;
+
+            current.status = 'skipped';
+            advanceToNextPending();
+            saveState();
+            renderAll();
+            showToast(`${current.name} passé (conservé dans Restants).`, "info");
+        }
+
+        function advanceToNextPending() {
+            const total = appState.contacts.length;
+            for (let offset = 1; offset <= total; offset++) {
+                const idx = (appState.currentIndex + offset) % total;
+                if (appState.contacts[idx].status === 'pending') {
+                    appState.currentIndex = idx;
+                    return;
+                }
+            }
+            if (appState.currentIndex < total - 1) {
+                appState.currentIndex++;
+            } else {
+                showToast("Tous les destinataires ont été parcourus !", "success");
+            }
+        }
+
+        function navigateIndex(delta) {
+            const newIdx = appState.currentIndex + delta;
+            if (newIdx >= 0 && newIdx < appState.contacts.length) {
+                appState.currentIndex = newIdx;
+                saveState();
+                renderTourView();
+            }
+        }
+
+        function selectContactIndex(idx) {
+            appState.currentIndex = idx;
+            saveState();
+            renderTourView();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function finishTourPrompt() {
+            switchTab('summary');
+        }
+
+        // ==================== EXPORT EXCEL (TOURNÉE OPTIMISÉE & BILAN 3 ONGLETS) ====================
+        function exportOptimizedTour() {
+            if (appState.contacts.length === 0) return;
+
+            const rows = appState.contacts.map((c, idx) => ({
+                "Ordre": idx + 1,
+                "Nom": c.name,
+                "Adresse": c.address,
+                "Infos": c.extra || "",
+                "Distance étape (km)": c.distanceFromPrev != null ? Number(c.distanceFromPrev.toFixed(2)) : "",
+                "Latitude": c.lat || "",
+                "Longitude": c.lng || ""
+            }));
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.json_to_sheet(rows);
+            XLSX.utils.book_append_sheet(wb, ws, "TOURNEE_OPTIMISEE");
+
+            const dateStr = new Date().toISOString().slice(0, 10);
+            XLSX.writeFile(wb, `Tournee_Optimisee_${dateStr}.xlsx`);
+        }
+
+        function exportFinalExcel() {
+            if (appState.contacts.length === 0) {
+                showToast("Aucune donnée à exporter.", "warning");
+                return;
+            }
+
+            const dateStr = new Date().toLocaleDateString('fr-FR');
+            const fileDateStr = new Date().toISOString().slice(0, 10);
+
+            // 1. Onglet VISITE
+            const visitedContacts = appState.contacts.filter(c => c.status === 'visited');
+            const visiteRows = visitedContacts.map((c, idx) => ({
+                "N°": idx + 1,
+                "Nom": c.name,
+                "Adresse": c.address,
+                "Heure de passage": c.arrivedAt || "",
+                "Montant du don (€)": Number(c.donation) || 0,
+                "Mode de paiement": c.donation > 0 ? c.paymentMethod : "Sans don",
+                "Remarque": c.note || ""
+            }));
+
+            // 2. Onglet RESTANT
+            const remainingContacts = appState.contacts.filter(c => c.status !== 'visited');
+            const restantRows = remainingContacts.map((c, idx) => ({
+                "N°": idx + 1,
+                "Nom": c.name,
+                "Adresse": c.address,
+                "Statut": c.status === 'skipped' ? "Passé / Absent" : "Non visité",
+                "Infos": c.extra || ""
+            }));
+
+            // 3. Onglet RECUS (Reçus fiscaux pour les dons > 0)
+            const donors = appState.contacts.filter(c => (Number(c.donation) || 0) > 0);
+            const recusRows = donors.map((c, idx) => ({
+                "Numéro de reçu": `REC-${fileDateStr.replace(/-/g, '')}-${String(idx + 1).padStart(3, '0')}`,
+                "Date": dateStr,
+                "Nom": c.name,
+                "Adresse": c.address,
+                "Montant (€)": Number(c.donation),
+                "Mode de paiement": c.paymentMethod,
+                "Contact / Remarque": [c.extra, c.note].filter(Boolean).join(" - ")
+            }));
+
+            const wb = XLSX.utils.book_new();
+            const wsVisite = XLSX.utils.json_to_sheet(visiteRows.length ? visiteRows : [{ "Info": "Aucune personne visitée" }]);
+            const wsRestant = XLSX.utils.json_to_sheet(restantRows.length ? restantRows : [{ "Info": "Aucun destinataire restant" }]);
+            const wsRecus = XLSX.utils.json_to_sheet(recusRows.length ? recusRows : [{ "Info": "Aucun don collecté" }]);
+
+            XLSX.utils.book_append_sheet(wb, wsVisite, "VISITE");
+            XLSX.utils.book_append_sheet(wb, wsRestant, "RESTANT");
+            XLSX.utils.book_append_sheet(wb, wsRecus, "RECUS");
+
+            XLSX.writeFile(wb, `Bilan_Tournee_${fileDateStr}.xlsx`);
+            showToast("Fichier Excel généré avec les 3 onglets !", "success");
+        }
+
+        // ==================== CARTOGRAPHIE LEAFLET (TUILES CARTODB + FALLBACK ESRI + ROUTE OSRM) ====================
+        async function initOrUpdateMap() {
+            const mapContainer = document.getElementById('leaflet-map');
+            if (!mapContainer) return;
+
+            if (!leafletMap) {
+                const defaultCenter = appState.startLocation
+                    ? [appState.startLocation.lat, appState.startLocation.lng]
+                    : [45.7772, 3.0870];
+
+                leafletMap = L.map('leaflet-map').setView(defaultCenter, 13);
+
+                // Couche principale : CartoDB Voyager (pas de blocage 403)
+                const cartoLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                    attribution: '&copy; OpenStreetMap &copy; CARTO',
+                    subdomains: 'abcd',
+                    maxZoom: 19
+                });
+
+                // Couche de secours automatique : Esri World Street Map
+                const esriFallbackLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                    attribution: '&copy; Esri',
+                    maxZoom: 19
+                });
+
+                let fallbackActivated = false;
+                cartoLayer.on('tileerror', () => {
+                    if (!fallbackActivated) {
+                        fallbackActivated = true;
+                        leafletMap.removeLayer(cartoLayer);
+                        esriFallbackLayer.addTo(leafletMap);
+                    }
+                });
+
+                cartoLayer.addTo(leafletMap);
+                mapMarkersLayer = L.layerGroup().addTo(leafletMap);
+            }
+
+            leafletMap.invalidateSize();
+            mapMarkersLayer.clearLayers();
+            updateGoogleMapsLinks();
+
+            const latLngs = [];
+
+            // Marqueur Départ
+            if (appState.startLocation) {
+                const startPt = [appState.startLocation.lat, appState.startLocation.lng];
+                latLngs.push(startPt);
+
+                const startIcon = L.divIcon({
+                    className: 'custom-div-icon',
+                    html: `<div class="marker-pin" style="background:#0f172a;"><span><i class="fa-solid fa-house"></i></span></div>`,
+                    iconSize: [32, 32],
+                    iconAnchor: [16, 32]
+                });
+                L.marker(startPt, { icon: startIcon })
+                    .bindPopup(`<b>Départ :</b> ${appState.startLocation.label}`)
+                    .addTo(mapMarkersLayer);
+            }
+
+            // Marqueurs Destinataires
+            appState.contacts.forEach((c, idx) => {
+                if (c.lat != null && c.lng != null) {
+                    const pt = [c.lat, c.lng];
+                    latLngs.push(pt);
+
+                    let color = '#f59e0b'; // Restant (Ambre)
+                    if (c.status === 'visited') color = '#10b981'; // Visité (Émeraude)
+                    else if (idx === appState.currentIndex) color = '#2563eb'; // En cours (Bleu)
+
+                    const icon = L.divIcon({
+                        className: 'custom-div-icon',
+                        html: `<div class="marker-pin" style="background:${color};"><span>${idx + 1}</span></div>`,
+                        iconSize: [32, 32],
+                        iconAnchor: [16, 32]
+                    });
+
+                    L.marker(pt, { icon })
+                        .bindPopup(`<b>#${idx + 1} ${c.name}</b><br>${c.address}<br>Don : <b>${c.donation} €</b>`)
+                        .addTo(mapMarkersLayer);
+                }
+            });
+
+            // Tracé réel des rues via API publique OSRM (avec repli polyligne directe)
+            if (latLngs.length > 1) {
+                const bounds = L.latLngBounds(latLngs);
+                leafletMap.fitBounds(bounds, { padding: [35, 35] });
+
+                let drawnRealRoute = false;
+                try {
+                    // OSRM accepte jusqu'à ~25 coordonnées dans une requête GET standard
+                    const routePoints = latLngs.slice(0, 25);
+                    const coordsStr = routePoints.map(pt => `${pt[1]},${pt[0]}`).join(';');
+                    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`;
+                    
+                    const resp = await fetch(osrmUrl);
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+                            const geojsonCoords = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+                            L.polyline(geojsonCoords, {
+                                color: '#2563eb',
+                                weight: 5,
+                                opacity: 0.85
+                            }).addTo(mapMarkersLayer);
+                            drawnRealRoute = true;
+                        }
+                    }
+                } catch (e) {
+                    console.warn("OSRM indisponible, affichage polyligne directe:", e);
+                }
+
+                if (!drawnRealRoute) {
+                    L.polyline(latLngs, {
+                        color: '#2563eb',
+                        weight: 4,
+                        opacity: 0.8,
+                        dashArray: '8, 8'
+                    }).addTo(mapMarkersLayer);
+                }
+            }
+        }
+
+        // ==================== RENDU DES VUES ====================
+        function renderAll() {
+            updateGpsUI();
+            updateHeaderStats();
+            renderSetupList();
+            renderTourView();
+            updateSummaryView();
+            updateGoogleMapsLinks();
+        }
+
+        function updateHeaderStats() {
+            const totalDons = appState.contacts.reduce((sum, c) => sum + (Number(c.donation) || 0), 0);
+            document.getElementById('header-total-dons').textContent = `${totalDons.toLocaleString('fr-FR')} €`;
+
+            const total = appState.contacts.length;
+            const visited = appState.contacts.filter(c => c.status === 'visited').length;
+            const pct = total > 0 ? Math.round((visited / total) * 100) : 0;
+
+            document.getElementById('global-progress-bar').style.width = `${pct}%`;
+            document.getElementById('header-subtitle').textContent = total > 0
+                ? `${visited}/${total} visites (${pct}%)`
+                : 'Préparation de tournée';
+        }
+
+        function renderSetupList() {
+            const countBadge = document.getElementById('contacts-count-badge');
+            const listEl = document.getElementById('setup-contact-list');
+            const total = appState.contacts.length;
+
+            countBadge.textContent = `${total} contact${total > 1 ? 's' : ''}`;
+
+            if (total === 0) {
+                listEl.classList.add('hidden');
+                return;
+            }
+
+            listEl.classList.remove('hidden');
+            listEl.innerHTML = appState.contacts.map((c, idx) => `
+                <div class="p-3 flex items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                        <p class="font-bold text-slate-800 truncate">${idx + 1}. ${c.name}</p>
+                        <p class="text-slate-500 truncate">${c.address}</p>
+                    </div>
+                    <button onclick="removeContact(${idx})" class="text-slate-400 hover:text-rose-600 p-1.5" title="Supprimer">
+                        <i class="fa-solid fa-trash-can"></i>
+                    </button>
+                </div>
+            `).join('');
+
+            if (appState.isOptimized) {
+                document.getElementById('btn-export-opt').classList.remove('hidden');
+            }
+        }
+
+        function removeContact(idx) {
+            appState.contacts.splice(idx, 1);
+            saveState();
+            renderAll();
+        }
+
+        function renderTourView() {
+            const emptyState = document.getElementById('tour-empty-state');
+            const activeContainer = document.getElementById('tour-active-container');
+
+            if (appState.contacts.length === 0) {
+                emptyState.classList.remove('hidden');
+                activeContainer.classList.add('hidden');
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            activeContainer.classList.remove('hidden');
+
+            const total = appState.contacts.length;
+            const visitedCount = appState.contacts.filter(c => c.status === 'visited').length;
+            const remainingCount = total - visitedCount;
+
+            document.getElementById('tour-step-counter').textContent = `${appState.currentIndex + 1} / ${total}`;
+            document.getElementById('tour-visited-counter').textContent = visitedCount;
+            document.getElementById('tour-remaining-counter').textContent = remainingCount;
+
+            const current = getCurrentContact();
+            if (!current) return;
+
+            // Statut pill
+            const pill = document.getElementById('current-status-pill');
+            if (current.status === 'visited') {
+                pill.className = "px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-emerald-100 text-emerald-800";
+                pill.innerHTML = `<i class="fa-solid fa-check mr-1"></i>Visité`;
+            } else if (current.status === 'skipped') {
+                pill.className = "px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-amber-100 text-amber-800";
+                pill.innerHTML = `<i class="fa-solid fa-forward mr-1"></i>Passé / Absent`;
+            } else {
+                pill.className = "px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wide bg-blue-100 text-blue-800";
+                pill.textContent = `Étape #${appState.currentIndex + 1}`;
+            }
+
+            // Distance
+            const distBadge = document.getElementById('current-distance-badge');
+            if (current.distanceFromPrev != null) {
+                distBadge.innerHTML = `<i class="fa-solid fa-location-arrow text-blue-500 mr-1"></i>~${current.distanceFromPrev.toFixed(1)} km`;
+            } else {
+                distBadge.innerHTML = `<i class="fa-solid fa-location-dot text-slate-400 mr-1"></i>Étape ${appState.currentIndex + 1}`;
+            }
+
+            // Nom, adresse, infos
+            document.getElementById('current-name').textContent = current.name;
+            document.getElementById('current-address').querySelector('span').textContent = current.address;
+            
+            const extraEl = document.getElementById('current-extra');
+            if (current.extra) {
+                extraEl.textContent = `Info : ${current.extra}`;
+                extraEl.classList.remove('hidden');
+            } else {
+                extraEl.classList.add('hidden');
+            }
+
+            // Bouton ARRIVÉ état visuel
+            const btnArrived = document.getElementById('btn-arrived');
+            const btnArrivedLabel = document.getElementById('btn-arrived-label');
+            const btnArrivedSub = document.getElementById('btn-arrived-sub');
+            if (current.arrivedAt) {
+                btnArrived.className = "bg-emerald-100 border-2 border-emerald-500 text-emerald-900 font-extrabold py-4 px-3 rounded-2xl flex flex-col items-center justify-center gap-1 transition";
+                btnArrivedLabel.textContent = `ARRIVÉ (${current.arrivedAt})`;
+                btnArrivedSub.textContent = "Sur place";
+                btnArrivedSub.className = "text-[10px] font-semibold text-emerald-700";
+            } else {
+                btnArrived.className = "bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-extrabold py-4 px-3 rounded-2xl shadow-md shadow-indigo-600/20 flex flex-col items-center justify-center gap-1 transition";
+                btnArrivedLabel.textContent = "ARRIVÉ";
+                btnArrivedSub.textContent = "Confirmer sur place";
+                btnArrivedSub.className = "text-[10px] font-normal text-indigo-100";
+            }
+
+            // Bannière Don enregistré
+            const donBanner = document.getElementById('current-donation-banner');
+            if (current.donation > 0) {
+                donBanner.classList.remove('hidden');
+                document.getElementById('current-donation-amount').textContent = `${current.donation} €`;
+                document.getElementById('current-donation-method').textContent = current.paymentMethod + (current.note ? ` • ${current.note}` : '');
+            } else {
+                donBanner.classList.add('hidden');
+            }
+
+            // Liste complète cliquable en bas
+            const fullList = document.getElementById('tour-full-list');
+            fullList.innerHTML = appState.contacts.map((c, idx) => {
+                const isCurrent = idx === appState.currentIndex;
+                let badge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">À faire</span>`;
+                if (c.status === 'visited') {
+                    badge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Visité ${c.donation > 0 ? '(' + c.donation + '€)' : ''}</span>`;
+                } else if (c.status === 'skipped') {
+                    badge = `<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">Passé</span>`;
+                }
+
+                return `
+                    <div onclick="selectContactIndex(${idx})" class="p-3 flex items-center justify-between gap-2 cursor-pointer transition ${isCurrent ? 'bg-blue-50/90 border-l-4 border-blue-600' : 'hover:bg-slate-50'}">
+                        <div class="min-w-0">
+                            <p class="text-xs font-extrabold ${isCurrent ? 'text-blue-900' : 'text-slate-800'} truncate">
+                                #${idx + 1} ${c.name}
+                            </p>
+                            <p class="text-[11px] text-slate-500 truncate">${c.address}</p>
+                        </div>
+                        <div class="shrink-0">${badge}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updateSummaryView() {
+            const totalDons = appState.contacts.reduce((sum, c) => sum + (Number(c.donation) || 0), 0);
+            const visited = appState.contacts.filter(c => c.status === 'visited').length;
+            const remaining = appState.contacts.filter(c => c.status !== 'visited').length;
+            const receipts = appState.contacts.filter(c => (Number(c.donation) || 0) > 0).length;
+
+            document.getElementById('sum-total-dons').textContent = `${totalDons.toLocaleString('fr-FR')} €`;
+            document.getElementById('sum-visited').textContent = visited;
+            document.getElementById('sum-remaining').textContent = remaining;
+            document.getElementById('sum-receipts').textContent = receipts;
+        }
+
+        // ==================== RÉINITIALISATION ====================
+        function openResetModal() {
+            document.getElementById('reset-modal').classList.remove('hidden');
+        }
+        function closeResetModal() {
+            document.getElementById('reset-modal').classList.add('hidden');
+        }
+        function confirmResetApp() {
+            localStorage.removeItem(STORAGE_KEY);
+            appState = {
+                startLocation: null,
+                contacts: [],
+                currentIndex: 0,
+                isOptimized: false
+            };
+            closeResetModal();
+            document.getElementById('btn-export-opt').classList.add('hidden');
+            renderAll();
+            switchTab('setup');
+            showToast("Application réinitialisée.", "info");
+        }
+    </script>
+</body>
+</html>

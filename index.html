@@ -872,10 +872,15 @@
                         const keys = Object.keys(row);
                         const nameKey = keys.find(k => /nom|name|client|donateur|personne/i.test(k)) || keys[0];
                         const addrKey = keys.find(k => /adresse|address|rue|lieu|domicile/i.test(k)) || keys[1];
+                        const cityKey = keys.find(k => /ville|city|commune/i.test(k));
                         const extraKey = keys.find(k => /tel|phone|mail|email|info|remarque|note/i.test(k));
 
                         const name = String(row[nameKey] || "").trim();
-                        const address = String(row[addrKey] || "").trim();
+                        const rawAddress = String(row[addrKey] || "").trim();
+                        const city = cityKey ? String(row[cityKey] || "").trim() : "";
+                        const address = (city && !rawAddress.toLowerCase().includes(city.toLowerCase()))
+                            ? `${rawAddress}, ${city}`
+                            : rawAddress;
                         const extra = extraKey ? String(row[extraKey] || "").trim() : "";
 
                         if (name && address) {
@@ -883,6 +888,7 @@
                                 id: Date.now() + index,
                                 name,
                                 address,
+                                city: city || extractCityFromAddress(address),
                                 extra,
                                 lat: null,
                                 lng: null,
@@ -936,6 +942,7 @@
                 id: Date.now() + idx,
                 name: d.name,
                 address: d.address,
+                city: extractCityFromAddress(d.address),
                 extra: d.extra,
                 lat: null,
                 lng: null,
@@ -979,6 +986,7 @@
                 id: Date.now(),
                 name,
                 address,
+                city: extractCityFromAddress(address),
                 extra,
                 lat: null,
                 lng: null,
@@ -989,11 +997,31 @@
                 note: '',
                 distanceFromPrev: null
             });
+        // ==================== EXTRACTION & FORMATAGE DE LA VILLE ====================
+        function extractCityFromAddress(address) {
+            if (!address) return "";
+            const str = String(address).trim();
+            // Recherche d'un code postal français (5 chiffres) suivi du nom de la ville
+            const cpMatch = str.match(/\b\d{5}\s+([A-Za-zÀ-ÖØ-öø-ÿ'’\- ]+)/);
+            if (cpMatch && cpMatch[1]) {
+                return cpMatch[1].split(',')[0].trim();
+            }
+            // Sinon, prendre la dernière partie après une virgule
+            const parts = str.split(',').map(p => p.trim()).filter(Boolean);
+            if (parts.length > 1) {
+                return parts[parts.length - 1];
+            }
+            return "";
+        }
 
-            saveState();
-            renderAll();
-            closeAddContactModal();
-            showToast("Destinataire ajouté !", "success");
+        function formatAddressWithCity(contact) {
+            if (!contact) return "";
+            const addr = String(contact.address || "").trim();
+            const city = String(contact.city || extractCityFromAddress(addr)).trim();
+            if (city && !addr.toLowerCase().includes(city.toLowerCase())) {
+                return `${addr}, ${city}`;
+            }
+            return addr;
         }
 
         // ==================== GÉOCODAGE & ALGORITHME D'OPTIMISATION ====================
@@ -1017,7 +1045,8 @@
                         });
                         if (validFeature) {
                             const [lng, lat] = validFeature.geometry.coordinates;
-                            return { lat: parseFloat(lat), lng: parseFloat(lng), viaFrenchApi: true };
+                            const city = (validFeature.properties && validFeature.properties.city) ? validFeature.properties.city : extractCityFromAddress(address);
+                            return { lat: parseFloat(lat), lng: parseFloat(lng), city, viaFrenchApi: true };
                         }
                     }
                 }
@@ -1027,7 +1056,7 @@
 
             // 2. Fallback restreint à la France via Nominatim (countrycodes=fr) et au rayon local
             try {
-                const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=fr&limit=5&q=${encodeURIComponent(address)}`;
+                const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=fr&limit=5&q=${encodeURIComponent(address)}`;
                 const response = await fetch(url, {
                     headers: { 'Accept-Language': 'fr' }
                 });
@@ -1035,9 +1064,12 @@
                 if (data && data.length > 0) {
                     const validResult = data.find(item => isNearStart(parseFloat(item.lat), parseFloat(item.lon)));
                     if (validResult) {
+                        const a = validResult.address || {};
+                        const city = a.city || a.town || a.village || a.municipality || extractCityFromAddress(address);
                         return {
                             lat: parseFloat(validResult.lat),
                             lng: parseFloat(validResult.lon),
+                            city,
                             viaFrenchApi: false
                         };
                     }
@@ -1113,11 +1145,15 @@
                     if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 45) {
                         c.lat = coords.lat;
                         c.lng = coords.lng;
+                        c.city = coords.city || c.city || extractCityFromAddress(c.address);
+                        c.address = formatAddressWithCity(c);
                         geocodedCount++;
                     }
                     const delay = coords && coords.viaFrenchApi ? 120 : 650;
                     await new Promise(r => setTimeout(r, delay));
                 } else {
+                    c.city = c.city || extractCityFromAddress(c.address);
+                    c.address = formatAddressWithCity(c);
                     geocodedCount++;
                 }
             }
@@ -1278,6 +1314,8 @@
 
             if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 300) {
                 contact.address = newAddr;
+                contact.city = coords.city || extractCityFromAddress(newAddr);
+                contact.address = formatAddressWithCity(contact);
                 contact.lat = coords.lat;
                 contact.lng = coords.lng;
                 saveState();
@@ -1511,15 +1549,20 @@
         function exportOptimizedTour() {
             if (appState.contacts.length === 0) return;
 
-            const rows = appState.contacts.map((c, idx) => ({
-                "Ordre": idx + 1,
-                "Nom": c.name,
-                "Adresse": c.address,
-                "Infos": c.extra || "",
-                "Distance étape (km)": c.distanceFromPrev != null ? Number(c.distanceFromPrev.toFixed(2)) : "",
-                "Latitude": c.lat || "",
-                "Longitude": c.lng || ""
-            }));
+            const rows = appState.contacts.map((c, idx) => {
+                const city = c.city || extractCityFromAddress(c.address);
+                const fullAddress = formatAddressWithCity(c);
+                return {
+                    "Ordre": idx + 1,
+                    "Nom": c.name,
+                    "Adresse": fullAddress,
+                    "Ville": city,
+                    "Infos": c.extra || "",
+                    "Distance étape (km)": c.distanceFromPrev != null ? Number(c.distanceFromPrev.toFixed(2)) : "",
+                    "Latitude": c.lat || "",
+                    "Longitude": c.lng || ""
+                };
+            });
 
             const wb = XLSX.utils.book_new();
             const ws = XLSX.utils.json_to_sheet(rows);
@@ -1543,7 +1586,8 @@
             const visiteRows = visitedContacts.map((c, idx) => ({
                 "N°": idx + 1,
                 "Nom": c.name,
-                "Adresse": c.address,
+                "Adresse": formatAddressWithCity(c),
+                "Ville": c.city || extractCityFromAddress(c.address),
                 "Heure de passage": c.arrivedAt || "",
                 "Montant du don (€)": Number(c.donation) || 0,
                 "Mode de paiement": c.donation > 0 ? c.paymentMethod : "Sans don",
@@ -1555,7 +1599,8 @@
             const restantRows = remainingContacts.map((c, idx) => ({
                 "N°": idx + 1,
                 "Nom": c.name,
-                "Adresse": c.address,
+                "Adresse": formatAddressWithCity(c),
+                "Ville": c.city || extractCityFromAddress(c.address),
                 "Statut": c.status === 'skipped' ? "Passé / Absent" : "Non visité",
                 "Infos": c.extra || ""
             }));
@@ -1566,7 +1611,8 @@
                 "Numéro de reçu": `REC-${fileDateStr.replace(/-/g, '')}-${String(idx + 1).padStart(3, '0')}`,
                 "Date": dateStr,
                 "Nom": c.name,
-                "Adresse": c.address,
+                "Adresse": formatAddressWithCity(c),
+                "Ville": c.city || extractCityFromAddress(c.address),
                 "Montant (€)": Number(c.donation),
                 "Mode de paiement": c.paymentMethod,
                 "Contact / Remarque": [c.extra, c.note].filter(Boolean).join(" - ")
@@ -1667,7 +1713,7 @@
                     });
 
                     L.marker(pt, { icon })
-                        .bindPopup(`<b>#${idx + 1} ${c.name}</b><br>${c.address}<br>Don : <b>${c.donation} €</b>`)
+                        .bindPopup(`<b>#${idx + 1} ${c.name}</b><br>${formatAddressWithCity(c)}<br>Don : <b>${c.donation} €</b>`)
                         .addTo(mapMarkersLayer);
                 }
             });
@@ -1760,7 +1806,7 @@
                 <div class="p-3 flex items-center justify-between gap-2 text-xs">
                     <div class="min-w-0">
                         <p class="font-bold text-slate-800 truncate">${idx + 1}. ${c.name}</p>
-                        <p class="text-slate-500 truncate">${c.address}</p>
+                        <p class="text-slate-500 truncate">${formatAddressWithCity(c)}</p>
                     </div>
                     <button onclick="removeContact(${idx})" class="text-slate-400 hover:text-rose-600 p-1.5" title="Supprimer">
                         <i class="fa-solid fa-trash-can"></i>
@@ -1842,7 +1888,7 @@
 
             // Nom, adresse, infos
             document.getElementById('current-name').textContent = current.name;
-            document.getElementById('current-address').querySelector('span').textContent = current.address;
+            document.getElementById('current-address').querySelector('span').textContent = formatAddressWithCity(current);
             
             const extraEl = document.getElementById('current-extra');
             if (current.extra) {
@@ -1895,7 +1941,7 @@
                             <p class="text-xs font-extrabold ${isCurrent ? 'text-blue-900' : 'text-slate-800'} truncate">
                                 #${idx + 1} ${c.name}
                             </p>
-                            <p class="text-[11px] text-slate-500 truncate">${c.address}</p>
+                            <p class="text-[11px] text-slate-500 truncate">${formatAddressWithCity(c)}</p>
                         </div>
                         <div class="shrink-0">${badge}</div>
                     </div>

@@ -997,6 +997,13 @@
                 note: '',
                 distanceFromPrev: null
             });
+
+            saveState();
+            renderAll();
+            closeAddContactModal();
+            showToast(`${name} ajouté à la liste !`, "success");
+        }
+
         // ==================== EXTRACTION & FORMATAGE DE LA VILLE ====================
         function extractCityFromAddress(address) {
             if (!address) return "";

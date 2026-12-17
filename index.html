@@ -1158,38 +1158,6 @@
 
             return null;
         }
-                    }
-                }
-            } catch (e) {
-                console.warn("Fallback vers Nominatim:", e);
-            }
-
-            // 2. Fallback restreint à la France via Nominatim (countrycodes=fr) et au rayon local
-            try {
-                const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=fr&limit=5&q=${encodeURIComponent(address)}`;
-                const response = await fetch(url, {
-                    headers: { 'Accept-Language': 'fr' }
-                });
-                const data = await response.json();
-                if (data && data.length > 0) {
-                    const validResult = data.find(item => isNearStart(parseFloat(item.lat), parseFloat(item.lon)));
-                    if (validResult) {
-                        const a = validResult.address || {};
-                        const city = a.city || a.town || a.village || a.municipality || extractCityFromAddress(address);
-                        return {
-                            lat: parseFloat(validResult.lat),
-                            lng: parseFloat(validResult.lon),
-                            city,
-                            viaFrenchApi: false
-                        };
-                    }
-                }
-                return null;
-            } catch (e) {
-                console.error("Erreur géocodage:", e);
-                return null;
-            }
-        }
 
         // Calcul de distance Haversine en km
         function haversineKm(lat1, lon1, lat2, lon2) {

@@ -1062,10 +1062,10 @@
 
         // ==================== GÉOCODAGE & ALGORITHME D'OPTIMISATION ====================
         async function geocodeAddress(address) {
-            // Vérifie si une coordonnée se trouve dans le secteur de Clermont-Ferrand (rayon max 45 km)
+            // Vérifie si une coordonnée se trouve dans un périmètre raisonnable (rayon max 250 km)
             const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
             const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
-            const isNearStart = (lat, lng) => haversineKm(refLat, refLng, lat, lng) <= 45;
+            const isNearStart = (lat, lng) => haversineKm(refLat, refLng, lat, lng) <= 250;
 
             // 1. Priorité à l'API Adresse officielle française avec biais de proximité (lat/lon)
             try {
@@ -1074,7 +1074,7 @@
                 if (frResp.ok) {
                     const frData = await frResp.json();
                     if (frData && frData.features && frData.features.length > 0) {
-                        // Sélectionner le premier résultat situé dans le rayon de 45 km
+                        // Sélectionner le premier résultat situé dans le rayon de 250 km
                         const validFeature = frData.features.find(f => {
                             const [lng, lat] = f.geometry.coordinates;
                             return isNearStart(lat, lng);
@@ -1172,13 +1172,13 @@
                 progressPercent.textContent = `${pct}%`;
                 statusText.textContent = `Localisation (${i + 1}/${total}) : ${c.name}`;
 
-                // Si l'adresse n'est pas localisée OU si elle est à plus de 45 km (ex: Châteauroux), on la re-géocode
-                const isOutlier = c.lat !== null && c.lng !== null && haversineKm(refLat, refLng, c.lat, c.lng) > 45;
+                // Si l'adresse n'est pas localisée OU si elle est à plus de 250 km, on la re-géocode
+                const isOutlier = c.lat !== null && c.lng !== null && haversineKm(refLat, refLng, c.lat, c.lng) > 250;
                 if (c.lat === null || c.lng === null || isOutlier) {
                     c.lat = null;
                     c.lng = null;
                     const coords = await geocodeAddress(c.address);
-                    if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 45) {
+                    if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 250) {
                         c.lat = coords.lat;
                         c.lng = coords.lng;
                         c.city = coords.city || c.city || extractCityFromAddress(c.address);

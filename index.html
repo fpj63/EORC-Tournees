@@ -624,6 +624,41 @@
     </div>
 
     <!-- =================================================================== -->
+    <!-- MODALE 4 : CORRECTION DES ADRESSES INTROUVABLES                     -->
+    <!-- =================================================================== -->
+    <div id="unresolved-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-lg rounded-3xl p-6 shadow-2xl fade-in max-h-[90vh] flex flex-col">
+            <div class="flex items-start justify-between gap-3 mb-3">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0 text-lg">
+                        <i class="fa-solid fa-map-pin"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-extrabold text-lg text-slate-900">Adresse(s) introuvable(s)</h3>
+                        <p class="text-xs text-slate-500">Corrigez l'adresse manuellement puis validez, ou supprimez le destinataire.</p>
+                    </div>
+                </div>
+                <button onclick="closeUnresolvedModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center hover:bg-slate-200 shrink-0">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div id="unresolved-list" class="space-y-3 overflow-y-auto pr-1 flex-1 my-2">
+                <!-- Injecté par JS -->
+            </div>
+
+            <div class="pt-3 mt-2 border-t border-slate-100 flex justify-end gap-2">
+                <button onclick="closeUnresolvedModal()" class="py-2.5 px-4 rounded-xl font-bold text-xs bg-slate-100 text-slate-700 hover:bg-slate-200">
+                    Fermer
+                </button>
+                <button onclick="closeUnresolvedModal(); runOptimization();" class="py-2.5 px-4 rounded-xl font-bold text-xs bg-emerald-600 text-white hover:bg-emerald-700 flex items-center gap-1.5">
+                    <i class="fa-solid fa-rotate"></i> Ré-optimiser la tournée
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =================================================================== -->
     <!-- JAVASCRIPT : LOGIQUE MÉTIER, OPTIMISATION, CARTE & EXCEL            -->
     <!-- =================================================================== -->
     <script>
@@ -963,24 +998,22 @@
 
         // ==================== GÉOCODAGE & ALGORITHME D'OPTIMISATION ====================
         async function geocodeAddress(address) {
-            // Vérifie si une coordonnée se trouve en France métropolitaine
-            const isInMetroFrance = (lat, lng) => lat >= 41.0 && lat <= 51.5 && lng >= -5.5 && lng <= 9.8;
-
-            // Biais géographique vers le point de départ (par défaut Clermont-Ferrand)
+            // Vérifie si une coordonnée se trouve dans le secteur de Clermont-Ferrand (rayon max 45 km)
             const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
             const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
+            const isNearStart = (lat, lng) => haversineKm(refLat, refLng, lat, lng) <= 45;
 
             // 1. Priorité à l'API Adresse officielle française avec biais de proximité (lat/lon)
             try {
-                const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(address)}&lat=${refLat}&lon=${refLng}&limit=3`;
+                const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(address)}&lat=${refLat}&lon=${refLng}&limit=5`;
                 const frResp = await fetch(frUrl);
                 if (frResp.ok) {
                     const frData = await frResp.json();
                     if (frData && frData.features && frData.features.length > 0) {
-                        // Sélectionner le premier résultat situé en France métropolitaine
+                        // Sélectionner le premier résultat situé dans le rayon de 45 km
                         const validFeature = frData.features.find(f => {
                             const [lng, lat] = f.geometry.coordinates;
-                            return isInMetroFrance(lat, lng);
+                            return isNearStart(lat, lng);
                         });
                         if (validFeature) {
                             const [lng, lat] = validFeature.geometry.coordinates;
@@ -992,15 +1025,15 @@
                 console.warn("Fallback vers Nominatim:", e);
             }
 
-            // 2. Fallback restreint à la France via Nominatim (countrycodes=fr)
+            // 2. Fallback restreint à la France via Nominatim (countrycodes=fr) et au rayon local
             try {
-                const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=fr&limit=3&q=${encodeURIComponent(address)}`;
+                const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=fr&limit=5&q=${encodeURIComponent(address)}`;
                 const response = await fetch(url, {
                     headers: { 'Accept-Language': 'fr' }
                 });
                 const data = await response.json();
                 if (data && data.length > 0) {
-                    const validResult = data.find(item => isInMetroFrance(parseFloat(item.lat), parseFloat(item.lon)));
+                    const validResult = data.find(item => isNearStart(parseFloat(item.lat), parseFloat(item.lon)));
                     if (validResult) {
                         return {
                             lat: parseFloat(validResult.lat),
@@ -1071,13 +1104,13 @@
                 progressPercent.textContent = `${pct}%`;
                 statusText.textContent = `Localisation (${i + 1}/${total}) : ${c.name}`;
 
-                // Si l'adresse n'est pas localisée OU si elle est à plus de 300 km (erreur DOM-TOM / étranger), on la re-géocode
-                const isOutlier = c.lat !== null && c.lng !== null && haversineKm(refLat, refLng, c.lat, c.lng) > 300;
+                // Si l'adresse n'est pas localisée OU si elle est à plus de 45 km (ex: Châteauroux), on la re-géocode
+                const isOutlier = c.lat !== null && c.lng !== null && haversineKm(refLat, refLng, c.lat, c.lng) > 45;
                 if (c.lat === null || c.lng === null || isOutlier) {
                     c.lat = null;
                     c.lng = null;
                     const coords = await geocodeAddress(c.address);
-                    if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 300) {
+                    if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 45) {
                         c.lat = coords.lat;
                         c.lng = coords.lng;
                         geocodedCount++;
@@ -1175,7 +1208,105 @@
             // Génération automatique du fichier de tournée optimisée
             exportOptimizedTour();
 
-            showToast(`Tournée optimisée (${geocodedCount}/${total} adresses localisées) !`, "success");
+            if (invalidContacts.length > 0) {
+                showToast(`${invalidContacts.length} adresse(s) introuvable(s). Veuillez corriger ou supprimer.`, "warning");
+                openUnresolvedModal(invalidContacts);
+            } else {
+                showToast(`Tournée optimisée (${geocodedCount}/${total} adresses localisées) !`, "success");
+            }
+        }
+
+        // ==================== GESTION DES ADRESSES INTROUVABLES ====================
+        function openUnresolvedModal(list) {
+            const modal = document.getElementById('unresolved-modal');
+            const container = document.getElementById('unresolved-list');
+            if (!modal || !container) return;
+
+            const unresolved = list || appState.contacts.filter(c => c.lat === null || c.lng === null);
+            if (unresolved.length === 0) {
+                modal.classList.add('hidden');
+                return;
+            }
+
+            container.innerHTML = unresolved.map(c => `
+                <div id="unresolved-item-${c.id}" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-slate-800 text-sm truncate">${c.name}</span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 shrink-0">Non trouvée</span>
+                    </div>
+                    <input type="text" id="fix-addr-${c.id}" value="${String(c.address || '').replace(/"/g, '&quot;')}" placeholder="Saisir l'adresse exacte..." class="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <div class="flex items-center justify-end gap-2">
+                        <button onclick="deleteUnresolvedContact(${c.id})" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-600 hover:bg-rose-100 flex items-center gap-1 transition">
+                            <i class="fa-solid fa-trash-can"></i> Supprimer
+                        </button>
+                        <button onclick="retryFixAddress(${c.id})" id="btn-fix-${c.id}" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 flex items-center gap-1 transition">
+                            <i class="fa-solid fa-magnifying-glass-location"></i> Corriger & Vérifier
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+
+            modal.classList.remove('hidden');
+        }
+
+        function closeUnresolvedModal() {
+            const modal = document.getElementById('unresolved-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        async function retryFixAddress(contactId) {
+            const input = document.getElementById(`fix-addr-${contactId}`);
+            const btn = document.getElementById(`btn-fix-${contactId}`);
+            if (!input || !btn) return;
+
+            const newAddr = input.value.trim();
+            if (!newAddr) {
+                showToast("Veuillez saisir une adresse valide.", "warning");
+                return;
+            }
+
+            const contact = appState.contacts.find(c => c.id === contactId);
+            if (!contact) return;
+
+            const origHTML = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Recherche...`;
+
+            const coords = await geocodeAddress(newAddr);
+            const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
+            const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
+
+            if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 300) {
+                contact.address = newAddr;
+                contact.lat = coords.lat;
+                contact.lng = coords.lng;
+                saveState();
+                renderAll();
+                showToast(`Adresse trouvée pour ${contact.name} !`, "success");
+                const itemEl = document.getElementById(`unresolved-item-${contactId}`);
+                if (itemEl) itemEl.remove();
+                if (appState.contacts.filter(c => c.lat === null || c.lng === null).length === 0) {
+                    closeUnresolvedModal();
+                }
+            } else {
+                btn.disabled = false;
+                btn.innerHTML = origHTML;
+                showToast("Adresse toujours introuvable ou hors zone. Essayez de préciser le code postal/ville.", "error");
+            }
+        }
+
+        function deleteUnresolvedContact(contactId) {
+            const idx = appState.contacts.findIndex(c => c.id === contactId);
+            if (idx === -1) return;
+            const removed = appState.contacts.splice(idx, 1)[0];
+            saveState();
+            renderAll();
+            showToast(`${removed.name} supprimé de la tournée.`, "info");
+            const itemEl = document.getElementById(`unresolved-item-${contactId}`);
+            if (itemEl) itemEl.remove();
+            if (appState.contacts.filter(c => c.lat === null || c.lng === null).length === 0) {
+                closeUnresolvedModal();
+            }
         }
 
         // ==================== ACTIONS DE TOURNÉE ACTIVE & LIENS GOOGLE MAPS ====================

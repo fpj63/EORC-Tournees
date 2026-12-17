@@ -203,15 +203,15 @@
                 </div>
 
                 <!-- Zone de dépôt / sélection fichier -->
-                <label for="file-upload" class="cursor-pointer border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/50 hover:bg-blue-50 rounded-2xl p-6 flex flex-col items-center justify-center text-center transition">
+                <div onclick="document.getElementById('file-upload').click()" class="cursor-pointer border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/50 hover:bg-blue-50 rounded-2xl p-6 flex flex-col items-center justify-center text-center transition">
                     <div class="w-12 h-12 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mb-2 text-xl">
                         <i class="fa-solid fa-file-arrow-up"></i>
                     </div>
                     <span class="font-bold text-blue-900 text-sm">Importer un fichier Excel (.xlsx) ou CSV</span>
                     <span class="text-xs text-slate-500 mt-1">Colonnes attendues : <strong>Nom</strong> et <strong>Adresse</strong></span>
-                    <input id="file-upload" type="file" accept=".xlsx, .xls, .csv" class="hidden" onchange="handleFileUpload(event)">
-                </label>
-
+                    <span class="mt-3 bg-blue-600 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm">Choisir un fichier</span>
+                </div>
+                <input id="file-upload" type="file" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" class="hidden" onchange="handleFileUpload(event)">
                 <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <button onclick="loadDemoData()" class="text-xs font-semibold text-slate-600 hover:text-blue-600 bg-slate-100 hover:bg-blue-50 px-3 py-2 rounded-lg transition flex items-center gap-1.5">
                         <i class="fa-solid fa-wand-magic-sparkles text-amber-500"></i>
@@ -851,16 +851,42 @@
 
         // ==================== IMPORTATION FICHIER & CONTACTS ====================
         function handleFileUpload(event) {
-            const file = event.target.files[0];
+            const file = event.target.files && event.target.files[0];
             if (!file) return;
+
+            const isCsv = /\.csv$/i.test(file.name);
+
+            if (typeof XLSX === 'undefined' && !isCsv) {
+                showToast("La bibliothèque Excel (SheetJS) n'est pas chargée. Vérifiez votre connexion ou importez un fichier .CSV.", "error");
+                event.target.value = '';
+                return;
+            }
 
             const reader = new FileReader();
             reader.onload = function(e) {
                 try {
-                    const data = new Uint8Array(e.target.result);
-                    const workbook = XLSX.read(data, { type: 'array' });
-                    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-                    const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+                    let rows = [];
+
+                    if (typeof XLSX !== 'undefined') {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array' });
+                        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                        rows = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+                    } else if (isCsv) {
+                        // Lecture de secours native CSV si SheetJS est indisponible
+                        const text = new TextDecoder('utf-8').decode(new Uint8Array(e.target.result));
+                        const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+                        if (lines.length > 1) {
+                            const sep = lines[0].includes(';') ? ';' : ',';
+                            const headers = lines[0].split(sep).map(h => h.replace(/^"|"$/g, '').trim());
+                            for (let i = 1; i < lines.length; i++) {
+                                const vals = lines[i].split(sep).map(v => v.replace(/^"|"$/g, '').trim());
+                                const obj = {};
+                                headers.forEach((h, idx) => { obj[h] = vals[idx] || ""; });
+                                rows.push(obj);
+                            }
+                        }
+                    }
 
                     if (!rows || rows.length === 0) {
                         showToast("Le fichier semble vide.", "error");
@@ -915,8 +941,11 @@
                     showToast(`${imported.length} destinataires importés !`, "success");
                 } catch (err) {
                     console.error("Erreur lecture fichier:", err);
-                    showToast("Erreur lors de la lecture du fichier Excel/CSV.", "error");
+                    showToast("Erreur lors de la lecture du fichier Excel/CSV : " + (err.message || "format non reconnu"), "error");
                 }
+            };
+            reader.onerror = function() {
+                showToast("Impossible de lire le fichier sélectionné.", "error");
             };
             reader.readAsArrayBuffer(file);
             event.target.value = '';

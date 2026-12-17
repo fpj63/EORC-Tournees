@@ -1061,29 +1061,103 @@
         }
 
         // ==================== GÉOCODAGE & ALGORITHME D'OPTIMISATION ====================
+        // Génère plusieurs variantes nettoyées d'une adresse (retire hôtel, résidence, bât, etc.)
+        function buildAddressQueries(rawAddress) {
+            const queries = [];
+            const add = (q) => {
+                const cleaned = String(q || '').replace(/\s+/g, ' ').replace(/,\s*,/g, ',').trim();
+                if (cleaned && !queries.includes(cleaned)) queries.push(cleaned);
+            };
+
+            add(rawAddress);
+
+            // Extraire code postal + ville si présents
+            const cpMatch = rawAddress.match(/(\b\d{5}\s+[A-Za-zÀ-ÖØ-öø-ÿ'’\- ]+)/);
+            const cpCity = cpMatch ? cpMatch[1].trim() : '';
+
+            // Retirer les segments intermédiaires (ex: "Hotel Floride 3", "Résidence...", "Bât A", "Appt 4")
+            const parts = rawAddress.split(',').map(p => p.trim()).filter(Boolean);
+            if (parts.length >= 3) {
+                const street = parts[0];
+                const last = parts[parts.length - 1];
+                add(`${street}, ${last}`);
+            }
+
+            // Nettoyage des mots-clés de complément d'adresse
+            const withoutExtra = rawAddress
+                .replace(/\b(hotel|hôtel|residence|résidence|bat|bât|batiment|bâtiment|appt|appartement|etage|étage|imm|immeuble|chez|bp|cs)\b[^,]*/gi, '')
+                .replace(/,\s*,/g, ',')
+                .replace(/^\s*,\s*|\s*,\s*$/g, '');
+            add(withoutExtra);
+
+            // Variantes basées sur rue + code postal/ville
+            if (cpCity && parts.length > 0) {
+                add(`${parts[0]}, ${cpCity}`);
+                // Correction légère de double "rr" fréquent (ex: Poincarré -> Poincaré)
+                add(`${parts[0].replace(/rr/gi, 'r')}, ${cpCity}`);
+            }
+
+            return queries;
+        }
+
         async function geocodeAddress(address) {
             // Vérifie si une coordonnée se trouve dans un périmètre raisonnable (rayon max 250 km)
             const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
             const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
             const isNearStart = (lat, lng) => haversineKm(refLat, refLng, lat, lng) <= 250;
 
-            // 1. Priorité à l'API Adresse officielle française avec biais de proximité (lat/lon)
-            try {
-                const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(address)}&lat=${refLat}&lon=${refLng}&limit=5`;
-                const frResp = await fetch(frUrl);
-                if (frResp.ok) {
-                    const frData = await frResp.json();
-                    if (frData && frData.features && frData.features.length > 0) {
-                        // Sélectionner le premier résultat situé dans le rayon de 250 km
-                        const validFeature = frData.features.find(f => {
-                            const [lng, lat] = f.geometry.coordinates;
-                            return isNearStart(lat, lng);
-                        });
-                        if (validFeature) {
-                            const [lng, lat] = validFeature.geometry.coordinates;
-                            const city = (validFeature.properties && validFeature.properties.city) ? validFeature.properties.city : extractCityFromAddress(address);
-                            return { lat: parseFloat(lat), lng: parseFloat(lng), city, viaFrenchApi: true };
+            const queries = buildAddressQueries(address);
+
+            for (const q of queries) {
+                // 1. Priorité à l'API Adresse officielle française avec biais de proximité (lat/lon)
+                try {
+                    const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(q)}&lat=${refLat}&lon=${refLng}&limit=5`;
+                    const frResp = await fetch(frUrl);
+                    if (frResp.ok) {
+                        const frData = await frResp.json();
+                        if (frData && frData.features && frData.features.length > 0) {
+                            const validFeature = frData.features.find(f => {
+                                const [lng, lat] = f.geometry.coordinates;
+                                return isNearStart(lat, lng);
+                            });
+                            if (validFeature) {
+                                const [lng, lat] = validFeature.geometry.coordinates;
+                                const city = (validFeature.properties && validFeature.properties.city) ? validFeature.properties.city : extractCityFromAddress(address);
+                                return { lat: parseFloat(lat), lng: parseFloat(lng), city, viaFrenchApi: true };
+                            }
                         }
+                    }
+                } catch (e) {
+                    console.warn("Fallback vers Nominatim:", e);
+                }
+
+                // 2. Fallback restreint à la France via Nominatim (countrycodes=fr) et au rayon local
+                try {
+                    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=fr&limit=5&q=${encodeURIComponent(q)}`;
+                    const response = await fetch(url, {
+                        headers: { 'Accept-Language': 'fr' }
+                    });
+                    const data = await response.json();
+                    if (data && data.length > 0) {
+                        const validResult = data.find(item => isNearStart(parseFloat(item.lat), parseFloat(item.lon)));
+                        if (validResult) {
+                            const a = validResult.address || {};
+                            const city = a.city || a.town || a.village || a.municipality || extractCityFromAddress(address);
+                            return {
+                                lat: parseFloat(validResult.lat),
+                                lng: parseFloat(validResult.lon),
+                                city,
+                                viaFrenchApi: false
+                            };
+                        }
+                    }
+                } catch (e) {
+                    console.error("Erreur géocodage:", e);
+                }
+            }
+
+            return null;
+        }
                     }
                 }
             } catch (e) {

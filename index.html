@@ -1046,12 +1046,26 @@
             let geocodedCount = 0;
             const total = appState.contacts.length;
 
+            // Vérifier que le point de départ est bien en France métropolitaine, sinon repli sur Clermont-Ferrand
+            const isInMetroFrance = (lat, lng) => lat >= 41.0 && lat <= 51.5 && lng >= -5.5 && lng <= 9.8;
+            if (appState.startLocation && !isInMetroFrance(appState.startLocation.lat, appState.startLocation.lng)) {
+                appState.startLocation = {
+                    lat: 45.7772,
+                    lng: 3.0870,
+                    label: "Clermont-Ferrand (repli automatique)"
+                };
+                updateGpsUI();
+            }
+
             // Point de référence pour détecter les coordonnées aberrantes déjà en cache
             const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
             const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
 
             for (let i = 0; i < total; i++) {
                 const c = appState.contacts[i];
+                // Réinitialiser systématiquement l'ancienne distance pour éviter les résidus > 8000 km
+                c.distanceFromPrev = null;
+
                 const pct = Math.round(((i + 1) / total) * 100);
                 progressBar.style.width = `${pct}%`;
                 progressPercent.textContent = `${pct}%`;
@@ -1655,12 +1669,12 @@
             document.getElementById('tour-visited-counter').textContent = visitedCount;
             document.getElementById('tour-remaining-counter').textContent = remainingCount;
 
-            // Calcul du kilométrage total et restant
+            // Calcul du kilométrage total et restant (en ignorant les valeurs aberrantes > 300 km)
             let totalKm = 0;
             let remainingKm = 0;
             let hasDistances = false;
             appState.contacts.forEach(c => {
-                if (c.distanceFromPrev != null) {
+                if (c.distanceFromPrev != null && c.distanceFromPrev <= 300) {
                     hasDistances = true;
                     totalKm += c.distanceFromPrev;
                     if (c.status !== 'visited') {

@@ -434,7 +434,7 @@
                 <p id="map-gmaps-note" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mb-2">
                     <i class="fa-solid fa-circle-info mr-1"></i><span></span>
                 </p>
-                <div id="leaflet-map" class="w-full h-[65vh] rounded-xl z-10 bg-slate-100"></div>
+                <div id="leaflet-map" class="w-full h-[500px] sm:h-[65vh] rounded-xl z-10 bg-slate-100" style="min-height: 450px;"></div>
             </div>
         </section>
 
@@ -703,7 +703,12 @@
             });
 
             if (tabName === 'map') {
-                setTimeout(() => initOrUpdateMap(), 120);
+                setTimeout(() => {
+                    initOrUpdateMap();
+                    if (leafletMap) {
+                        leafletMap.invalidateSize(true);
+                    }
+                }, 250);
             } else if (tabName === 'summary') {
                 updateSummaryView();
             } else if (tabName === 'tour') {
@@ -1397,40 +1402,47 @@
             const mapContainer = document.getElementById('leaflet-map');
             if (!mapContainer) return;
 
+            if (typeof L === 'undefined') {
+                showToast("La bibliothèque de carte n'a pas pu être chargée. Vérifiez votre connexion internet.", "error");
+                return;
+            }
+
             if (!leafletMap) {
                 const defaultCenter = appState.startLocation
                     ? [appState.startLocation.lat, appState.startLocation.lng]
                     : [45.7772, 3.0870];
 
-                leafletMap = L.map('leaflet-map').setView(defaultCenter, 13);
+                leafletMap = L.map('leaflet-map', {
+                    preferCanvas: true
+                }).setView(defaultCenter, 13);
 
                 // Couche principale : CartoDB Voyager (pas de blocage 403)
-                const cartoLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-                    attribution: '&copy; OpenStreetMap &copy; CARTO',
-                    subdomains: 'abcd',
-                    maxZoom: 19
-                });
-
-                // Couche de secours automatique : Esri World Street Map
-                const esriFallbackLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+                // Couche principale : Esri World Street Map (gratuit, sans clé API)
+                const esriLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
                     attribution: '&copy; Esri',
                     maxZoom: 19
                 });
 
+                // Couche de secours automatique : OpenStreetMap France
+                const osmFrFallbackLayer = L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png', {
+                    attribution: '&copy; OpenStreetMap France',
+                    maxZoom: 19
+                });
+
                 let fallbackActivated = false;
-                cartoLayer.on('tileerror', () => {
+                esriLayer.on('tileerror', () => {
                     if (!fallbackActivated) {
                         fallbackActivated = true;
-                        leafletMap.removeLayer(cartoLayer);
-                        esriFallbackLayer.addTo(leafletMap);
+                        leafletMap.removeLayer(esriLayer);
+                        osmFrFallbackLayer.addTo(leafletMap);
                     }
                 });
 
-                cartoLayer.addTo(leafletMap);
+                esriLayer.addTo(leafletMap);
                 mapMarkersLayer = L.layerGroup().addTo(leafletMap);
             }
 
-            leafletMap.invalidateSize();
+            leafletMap.invalidateSize(true);
             mapMarkersLayer.clearLayers();
             updateGoogleMapsLinks();
 
@@ -1513,6 +1525,10 @@
                     }).addTo(mapMarkersLayer);
                 }
             }
+
+            setTimeout(() => {
+                if (leafletMap) leafletMap.invalidateSize(true);
+            }, 300);
         }
 
         // ==================== RENDU DES VUES ====================

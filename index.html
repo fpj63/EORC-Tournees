@@ -963,34 +963,51 @@
 
         // ==================== GÉOCODAGE & ALGORITHME D'OPTIMISATION ====================
         async function geocodeAddress(address) {
-            // 1. Priorité à l'API Adresse officielle française (ultra-rapide, précise, sans limite stricte)
+            // Vérifie si une coordonnée se trouve en France métropolitaine
+            const isInMetroFrance = (lat, lng) => lat >= 41.0 && lat <= 51.5 && lng >= -5.5 && lng <= 9.8;
+
+            // Biais géographique vers le point de départ (par défaut Clermont-Ferrand)
+            const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
+            const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
+
+            // 1. Priorité à l'API Adresse officielle française avec biais de proximité (lat/lon)
             try {
-                const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(address)}&limit=1`;
+                const frUrl = `https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(address)}&lat=${refLat}&lon=${refLng}&limit=3`;
                 const frResp = await fetch(frUrl);
                 if (frResp.ok) {
                     const frData = await frResp.json();
                     if (frData && frData.features && frData.features.length > 0) {
-                        const [lng, lat] = frData.features[0].geometry.coordinates;
-                        return { lat: parseFloat(lat), lng: parseFloat(lng), viaFrenchApi: true };
+                        // Sélectionner le premier résultat situé en France métropolitaine
+                        const validFeature = frData.features.find(f => {
+                            const [lng, lat] = f.geometry.coordinates;
+                            return isInMetroFrance(lat, lng);
+                        });
+                        if (validFeature) {
+                            const [lng, lat] = validFeature.geometry.coordinates;
+                            return { lat: parseFloat(lat), lng: parseFloat(lng), viaFrenchApi: true };
+                        }
                     }
                 }
             } catch (e) {
                 console.warn("Fallback vers Nominatim:", e);
             }
 
-            // 2. Fallback international via Nominatim
+            // 2. Fallback restreint à la France via Nominatim (countrycodes=fr)
             try {
-                const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(address)}`;
+                const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=fr&limit=3&q=${encodeURIComponent(address)}`;
                 const response = await fetch(url, {
                     headers: { 'Accept-Language': 'fr' }
                 });
                 const data = await response.json();
                 if (data && data.length > 0) {
-                    return {
-                        lat: parseFloat(data[0].lat),
-                        lng: parseFloat(data[0].lon),
-                        viaFrenchApi: false
-                    };
+                    const validResult = data.find(item => isInMetroFrance(parseFloat(item.lat), parseFloat(item.lon)));
+                    if (validResult) {
+                        return {
+                            lat: parseFloat(validResult.lat),
+                            lng: parseFloat(validResult.lon),
+                            viaFrenchApi: false
+                        };
+                    }
                 }
                 return null;
             } catch (e) {
@@ -1029,6 +1046,10 @@
             let geocodedCount = 0;
             const total = appState.contacts.length;
 
+            // Point de référence pour détecter les coordonnées aberrantes déjà en cache
+            const refLat = appState.startLocation ? appState.startLocation.lat : 45.7772;
+            const refLng = appState.startLocation ? appState.startLocation.lng : 3.0870;
+
             for (let i = 0; i < total; i++) {
                 const c = appState.contacts[i];
                 const pct = Math.round(((i + 1) / total) * 100);
@@ -1036,9 +1057,13 @@
                 progressPercent.textContent = `${pct}%`;
                 statusText.textContent = `Localisation (${i + 1}/${total}) : ${c.name}`;
 
-                if (c.lat === null || c.lng === null) {
+                // Si l'adresse n'est pas localisée OU si elle est à plus de 300 km (erreur DOM-TOM / étranger), on la re-géocode
+                const isOutlier = c.lat !== null && c.lng !== null && haversineKm(refLat, refLng, c.lat, c.lng) > 300;
+                if (c.lat === null || c.lng === null || isOutlier) {
+                    c.lat = null;
+                    c.lng = null;
                     const coords = await geocodeAddress(c.address);
-                    if (coords) {
+                    if (coords && haversineKm(refLat, refLng, coords.lat, coords.lng) <= 300) {
                         c.lat = coords.lat;
                         c.lng = coords.lng;
                         geocodedCount++;

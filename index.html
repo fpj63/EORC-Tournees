@@ -307,6 +307,24 @@
                     </div>
                 </div>
 
+                <!-- Indicateurs kilométrage -->
+                <div class="grid grid-cols-2 gap-2">
+                    <div class="bg-white p-3 rounded-2xl border border-slate-200/80 text-center shadow-sm flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-route text-blue-500"></i>
+                        <div class="text-left">
+                            <span class="block text-[10px] font-semibold text-slate-400 uppercase leading-none">Km Total</span>
+                            <span class="font-extrabold text-slate-800 text-base" id="tour-total-km">-- km</span>
+                        </div>
+                    </div>
+                    <div class="bg-white p-3 rounded-2xl border border-slate-200/80 text-center shadow-sm flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-road text-indigo-500"></i>
+                        <div class="text-left">
+                            <span class="block text-[10px] font-semibold text-slate-400 uppercase leading-none">Km Restants</span>
+                            <span class="font-extrabold text-indigo-600 text-base" id="tour-remaining-km">-- km</span>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Carte principale du Destinataire en cours -->
                 <div class="bg-white rounded-3xl p-5 sm:p-6 shadow-md border-2 border-blue-500/20 relative overflow-hidden">
                     <!-- Ruban statut -->
@@ -1408,15 +1426,12 @@
             }
 
             if (!leafletMap) {
-                const defaultCenter = appState.startLocation
-                    ? [appState.startLocation.lat, appState.startLocation.lng]
-                    : [45.7772, 3.0870];
+                const defaultCenter = [45.7772, 3.0870]; // Clermont-Ferrand
 
                 leafletMap = L.map('leaflet-map', {
                     preferCanvas: true
-                }).setView(defaultCenter, 13);
+                }).setView(defaultCenter, 8); // Zoom 8 ≈ périmètre de 150 km autour de Clermont-Ferrand
 
-                // Couche principale : CartoDB Voyager (pas de blocage 403)
                 // Couche principale : Esri World Street Map (gratuit, sans clé API)
                 const esriLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
                     attribution: '&copy; Esri',
@@ -1524,6 +1539,9 @@
                         dashArray: '8, 8'
                     }).addTo(mapMarkersLayer);
                 }
+            } else {
+                // Par défaut : zoom sur Clermont-Ferrand (~150 km autour)
+                leafletMap.setView([45.7772, 3.0870], 8);
             }
 
             setTimeout(() => {
@@ -1611,6 +1629,22 @@
             document.getElementById('tour-step-counter').textContent = `${appState.currentIndex + 1} / ${total}`;
             document.getElementById('tour-visited-counter').textContent = visitedCount;
             document.getElementById('tour-remaining-counter').textContent = remainingCount;
+
+            // Calcul du kilométrage total et restant
+            let totalKm = 0;
+            let remainingKm = 0;
+            let hasDistances = false;
+            appState.contacts.forEach(c => {
+                if (c.distanceFromPrev != null) {
+                    hasDistances = true;
+                    totalKm += c.distanceFromPrev;
+                    if (c.status !== 'visited') {
+                        remainingKm += c.distanceFromPrev;
+                    }
+                }
+            });
+            document.getElementById('tour-total-km').textContent = hasDistances ? `${totalKm.toFixed(1)} km` : '-- km';
+            document.getElementById('tour-remaining-km').textContent = hasDistances ? `${remainingKm.toFixed(1)} km` : '-- km';
 
             const current = getCurrentContact();
             if (!current) return;

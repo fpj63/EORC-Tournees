@@ -506,11 +506,70 @@
                     </div>
                 </div>
 
-                <!-- Gros bouton Export Final -->
+                <!-- Gros bouton Export Final Excel -->
                 <button onclick="exportFinalExcel()" class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold py-4 px-6 rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 text-base transition">
                     <i class="fa-solid fa-file-arrow-down text-xl"></i>
                     <span>TERMINER & TÉLÉCHARGER L'EXCEL</span>
                 </button>
+
+                <!-- Gros bouton Export Reçus Fiscaux PDF (1 page par donateur) -->
+                <button onclick="exportTaxReceiptsPdf()" id="btn-export-pdf-receipts" class="w-full mt-3 bg-blue-900 hover:bg-blue-800 active:scale-[0.99] text-white font-extrabold py-4 px-6 rounded-2xl shadow-lg shadow-blue-900/25 flex items-center justify-center gap-3 text-base transition">
+                    <i class="fa-solid fa-file-pdf text-xl"></i>
+                    <span id="btn-export-pdf-label">CRÉER LES REÇUS FISCAUX PDF</span>
+                </button>
+                <p id="pdf-receipts-hint" class="text-[11px] text-slate-500 text-center mt-2">
+                    Génère un fichier PDF A4 autonome avec 1 page par donateur (modèle reçu fiscal CGI).
+                </p>
+            </div>
+
+            <!-- Paramètres de l'organisme émetteur pour les reçus PDF -->
+            <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+                <button type="button" onclick="toggleOrgSettings()" class="w-full flex items-center justify-between text-left">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center">
+                            <i class="fa-solid fa-building-ngo"></i>
+                        </div>
+                        <div>
+                            <span class="block font-bold text-sm text-slate-800">Organisme émetteur (Reçus PDF)</span>
+                            <span id="org-summary-name" class="block text-xs text-slate-500">Association CollectePro</span>
+                        </div>
+                    </div>
+                    <i id="org-settings-chevron" class="fa-solid fa-chevron-down text-slate-400 transition-transform"></i>
+                </button>
+
+                <div id="org-settings-form" class="hidden mt-4 pt-4 border-t border-slate-100 space-y-3">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Nom de l'association / organisme</label>
+                        <input type="text" id="org-name-input" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Adresse de l'organisme</label>
+                        <input type="text" id="org-address-input" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">N° RNA / SIREN</label>
+                            <input type="text" id="org-rna-input" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">Objet / Qualité (CGI)</label>
+                            <input type="text" id="org-object-input" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">Signataire</label>
+                            <input type="text" id="org-signatory-input" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1">Fonction</label>
+                            <input type="text" id="org-title-input" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                    </div>
+                    <button type="button" onclick="saveOrgSettings()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-2.5 rounded-xl text-sm transition">
+                        Enregistrer les informations de l'organisme
+                    </button>
+                </div>
             </div>
         </section>
 
@@ -665,12 +724,22 @@
         // Clé de stockage localStorage
         const STORAGE_KEY = 'collecte_pro_state_v1';
 
+        const DEFAULT_ORG_INFO = {
+            name: "Association CollectePro",
+            address: "10 Place de Jaude, 63000 Clermont-Ferrand",
+            rna: "RNA W632000000",
+            legalObject: "Organisme d'intérêt général à caractère philanthropique et social (Art. 200 et 238 bis du CGI)",
+            signatoryName: "Le Président / La Trésorière",
+            signatoryTitle: "Responsable habilité"
+        };
+
         // État global de l'application
         let appState = {
             startLocation: null, // { lat, lng, label }
             contacts: [],        // [{ id, name, address, extra, lat, lng, status: 'pending'|'visited'|'skipped', arrivedAt, donation, paymentMethod, note, distanceFromPrev }]
             currentIndex: 0,
-            isOptimized: false
+            isOptimized: false,
+            orgInfo: { ...DEFAULT_ORG_INFO }
         };
 
         let selectedPaymentMethod = 'Espèces';
@@ -706,7 +775,8 @@
                             startLocation: parsed.startLocation || null,
                             contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
                             currentIndex: typeof parsed.currentIndex === 'number' ? parsed.currentIndex : 0,
-                            isOptimized: !!parsed.isOptimized
+                            isOptimized: !!parsed.isOptimized,
+                            orgInfo: parsed.orgInfo ? { ...DEFAULT_ORG_INFO, ...parsed.orgInfo } : { ...DEFAULT_ORG_INFO }
                         };
                     }
                 }
@@ -1710,6 +1780,453 @@
             showToast("Fichier Excel généré avec les 3 onglets !", "success");
         }
 
+        // ==================== PARAMÈTRES ORGANISME & EXPORT REÇUS FISCAUX PDF ====================
+        function toggleOrgSettings() {
+            const form = document.getElementById('org-settings-form');
+            const chevron = document.getElementById('org-settings-chevron');
+            if (!form) return;
+            form.classList.toggle('hidden');
+            if (chevron) {
+                chevron.classList.toggle('rotate-180', !form.classList.contains('hidden'));
+            }
+        }
+
+        function syncOrgSettingsUI() {
+            const org = appState.orgInfo || DEFAULT_ORG_INFO;
+            const summaryName = document.getElementById('org-summary-name');
+            if (summaryName) summaryName.textContent = org.name || DEFAULT_ORG_INFO.name;
+            const setVal = (id, val) => {
+                const el = document.getElementById(id);
+                if (el) el.value = val || '';
+            };
+            setVal('org-name-input', org.name);
+            setVal('org-address-input', org.address);
+            setVal('org-rna-input', org.rna);
+            setVal('org-object-input', org.legalObject);
+            setVal('org-signatory-input', org.signatoryName);
+            setVal('org-title-input', org.signatoryTitle);
+        }
+
+        function saveOrgSettings() {
+            const getVal = (id, fallback) => {
+                const el = document.getElementById(id);
+                const val = el ? el.value.trim() : '';
+                return val || fallback;
+            };
+            appState.orgInfo = {
+                name: getVal('org-name-input', DEFAULT_ORG_INFO.name),
+                address: getVal('org-address-input', DEFAULT_ORG_INFO.address),
+                rna: getVal('org-rna-input', DEFAULT_ORG_INFO.rna),
+                legalObject: getVal('org-object-input', DEFAULT_ORG_INFO.legalObject),
+                signatoryName: getVal('org-signatory-input', DEFAULT_ORG_INFO.signatoryName),
+                signatoryTitle: getVal('org-title-input', DEFAULT_ORG_INFO.signatoryTitle)
+            };
+            saveState();
+            syncOrgSettingsUI();
+            toggleOrgSettings();
+            showToast("Informations de l'organisme enregistrées.", "success");
+        }
+
+        function formatEuroPdf(amount) {
+            const cents = Math.round((Number(amount) || 0) * 100);
+            if (cents % 100 === 0) return `${cents / 100} €`;
+            return `${(cents / 100).toFixed(2).replace('.', ',')} €`;
+        }
+
+        function intToFrenchWords(n) {
+            if (n === 0) return 'zéro';
+            const units = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf',
+                'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize', 'dix-sept', 'dix-huit', 'dix-neuf'];
+            const tens = ['', '', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante'];
+
+            function underHundred(v) {
+                if (v < 20) return units[v];
+                if (v < 70) {
+                    const t = Math.floor(v / 10);
+                    const u = v % 10;
+                    if (u === 0) return tens[t];
+                    if (u === 1) return `${tens[t]} et un`;
+                    return `${tens[t]}-${units[u]}`;
+                }
+                if (v < 80) {
+                    const u = v - 60;
+                    return u === 11 ? 'soixante et onze' : `soixante-${units[u]}`;
+                }
+                const u = v - 80;
+                return u === 0 ? 'quatre-vingts' : `quatre-vingt-${units[u]}`;
+            }
+
+            function underThousand(v) {
+                const h = Math.floor(v / 100);
+                const rem = v % 100;
+                let hPart = '';
+                if (h === 1) hPart = 'cent';
+                else if (h > 1) hPart = rem === 0 ? `${units[h]} cents` : `${units[h]} cent`;
+                const remPart = rem === 0 ? '' : underHundred(rem);
+                return [hPart, remPart].filter(Boolean).join(' ');
+            }
+
+            if (n < 1000) return underThousand(n);
+            const thousands = Math.floor(n / 1000);
+            const rem = n % 1000;
+            const tPart = thousands === 1 ? 'mille' : `${underThousand(thousands)} mille`;
+            const remPart = rem === 0 ? '' : underThousand(rem);
+            return [tPart, remPart].filter(Boolean).join(' ');
+        }
+
+        function amountInFrenchWords(amount) {
+            const totalCents = Math.max(0, Math.round((Number(amount) || 0) * 100));
+            const euros = Math.floor(totalCents / 100);
+            const cents = totalCents % 100;
+            const euroUnit = euros <= 1 ? 'euro' : 'euros';
+            const euroStr = `${intToFrenchWords(euros)} ${euroUnit}`;
+            if (cents === 0) return euroStr;
+            const centUnit = cents === 1 ? 'centime' : 'centimes';
+            return `${euroStr} et ${intToFrenchWords(cents)} ${centUnit}`;
+        }
+
+        // Convertit une chaîne Unicode en octets WinAnsiEncoding pour PDF Type1 Helvetica
+        function toWinAnsiPdfLiteral(str) {
+            const win1252Map = {
+                0x20AC: 0x80, // €
+                0x201A: 0x82,
+                0x201E: 0x84,
+                0x2026: 0x85, // …
+                0x2020: 0x86,
+                0x2021: 0x87,
+                0x2030: 0x89,
+                0x0160: 0x8A,
+                0x2039: 0x8B,
+                0x0152: 0x8C, // Œ
+                0x2018: 0x91, // ‘
+                0x2019: 0x92, // ’
+                0x201C: 0x93, // “
+                0x201D: 0x94, // ”
+                0x2022: 0x95, // •
+                0x2013: 0x96, // –
+                0x2014: 0x97, // —
+                0x2122: 0x99,
+                0x0161: 0x9A,
+                0x203A: 0x9B,
+                0x0153: 0x9C, // œ
+                0x0178: 0x9F  // Ÿ
+            };
+            let out = '(';
+            for (let i = 0; i < str.length; i++) {
+                let code = str.charCodeAt(i);
+                if (win1252Map[code] !== undefined) {
+                    code = win1252Map[code];
+                } else if (code > 255) {
+                    code = 0x3F; // '?'
+                }
+                if (code === 0x28 || code === 0x29 || code === 0x5C) {
+                    out += '\\' + String.fromCharCode(code);
+                } else if (code >= 0x20 && code <= 0x7E) {
+                    out += String.fromCharCode(code);
+                } else {
+                    out += '\\' + code.toString(8).padStart(3, '0');
+                }
+            }
+            out += ')';
+            return out;
+        }
+
+        function wrapTextLines(text, maxChars) {
+            const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+            if (words.length === 0) return [''];
+            const lines = [];
+            let current = words[0];
+            for (let i = 1; i < words.length; i++) {
+                if ((current + ' ' + words[i]).length <= maxChars) {
+                    current += ' ' + words[i];
+                } else {
+                    lines.push(current);
+                    current = words[i];
+                }
+            }
+            lines.push(current);
+            return lines;
+        }
+
+        function buildDonorReceiptStream(donor, orgInfo, receiptNumber, dateDisplay, timestampDisplay, pageNum, totalPages) {
+            const cmds = [];
+            const W = 595;
+            const H = 842;
+            const M = 40;
+            const topY = (yFromTop) => (H - yFromTop).toFixed(2);
+            const rectTop = (x, yFromTop, w, h) => `${x.toFixed(2)} ${(H - yFromTop - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re`;
+            const setFillRgb = (r, g, b) => cmds.push(`${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)} rg`);
+            const setStrokeRgb = (r, g, b) => cmds.push(`${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)} RG`);
+            const drawText = (text, x, yFromTop, fontRef, size, r, g, b) => {
+                setFillRgb(r, g, b);
+                cmds.push(`BT /${fontRef} ${size} Tf ${x.toFixed(2)} ${topY(yFromTop)} Td ${toWinAnsiPdfLiteral(text)} Tj ET`);
+            };
+            const drawWrapped = (text, x, yFromTop, fontRef, size, maxChars, lineGap, r, g, b) => {
+                const lines = wrapTextLines(text, maxChars);
+                lines.forEach((line, idx) => {
+                    drawText(line, x, yFromTop + idx * lineGap, fontRef, size, r, g, b);
+                });
+                return lines.length;
+            };
+
+            // 1. Bandeau d'en-tête bleu marine (#1E3A8A)
+            setFillRgb(30, 58, 138);
+            cmds.push(`${rectTop(M, 34, W - M * 2, 82)} f`);
+
+            drawText("REÇU FISCAL — DON AUX ASSOCIATIONS", M + 18, 60, 'F2', 16, 255, 255, 255);
+            drawText("Articles 200, 238 bis et 978 du Code Général des Impôts (CGI)", M + 18, 78, 'F1', 9.5, 219, 234, 254);
+            drawText("Modèle conforme aux mentions du bilan de tournée CollectePro", M + 18, 94, 'F1', 9, 219, 234, 254);
+
+            // Cartouche N° de reçu à droite
+            setFillRgb(255, 255, 255);
+            cmds.push(`${rectTop(W - M - 160, 46, 146, 58)} f`);
+            drawText("N° D'ORDRE DU REÇU", W - M - 150, 61, 'F2', 8, 71, 85, 105);
+            drawText(receiptNumber, W - M - 150, 77, 'F3', 10, 30, 58, 138);
+            drawText(`Date : ${dateDisplay}`, W - M - 150, 93, 'F1', 8.5, 71, 85, 105);
+
+            // 2. Bénéficiaire des versements
+            let curY = 132;
+            const orgH = 114;
+            setFillRgb(248, 250, 252);
+            setStrokeRgb(203, 213, 225);
+            cmds.push(`1 w ${rectTop(M, curY, W - M * 2, orgH)} B`);
+
+            drawText("1. BÉNÉFICIAIRE DES VERSEMENTS", M + 14, curY + 20, 'F2', 11, 30, 58, 138);
+            drawText("Nom / Dénomination :", M + 14, curY + 40, 'F2', 9.5, 71, 85, 105);
+            drawText(orgInfo.name || DEFAULT_ORG_INFO.name, M + 140, curY + 40, 'F2', 11, 15, 23, 42);
+
+            drawText("Adresse :", M + 14, curY + 58, 'F2', 9.5, 71, 85, 105);
+            drawWrapped(orgInfo.address || DEFAULT_ORG_INFO.address, M + 140, curY + 58, 'F1', 10, 62, 13, 15, 23, 42);
+
+            drawText("Identifiant / RNA :", M + 14, curY + 78, 'F2', 9.5, 71, 85, 105);
+            drawText(orgInfo.rna || DEFAULT_ORG_INFO.rna, M + 140, curY + 78, 'F1', 10, 15, 23, 42);
+
+            drawText("Objet / Qualité :", M + 14, curY + 95, 'F2', 9.5, 71, 85, 105);
+            drawWrapped(orgInfo.legalObject || DEFAULT_ORG_INFO.legalObject, M + 140, curY + 95, 'F1', 9, 68, 12, 51, 65, 85);
+
+            curY += orgH + 16;
+
+            // 3. Identité du donateur
+            const donorCity = donor.city || extractCityFromAddress(donor.address);
+            const fullAddress = formatAddressWithCity(donor);
+            const contactExtra = [donor.extra, donor.note].filter(Boolean).join(" • ");
+            const donorH = contactExtra ? 116 : 96;
+
+            setFillRgb(255, 255, 255);
+            setStrokeRgb(203, 213, 225);
+            cmds.push(`1 w ${rectTop(M, curY, W - M * 2, donorH)} B`);
+
+            drawText("2. IDENTITÉ DU DONATEUR", M + 14, curY + 20, 'F2', 11, 30, 58, 138);
+            drawText("Nom et Prénom :", M + 14, curY + 42, 'F2', 9.5, 71, 85, 105);
+            drawText(donor.name, M + 140, curY + 42, 'F2', 12, 15, 23, 42);
+
+            drawText("Adresse :", M + 14, curY + 62, 'F2', 9.5, 71, 85, 105);
+            drawWrapped(fullAddress, M + 140, curY + 62, 'F1', 10, 62, 13, 15, 23, 42);
+
+            if (donorCity) {
+                drawText("Commune :", M + 14, curY + 84, 'F2', 9.5, 71, 85, 105);
+                drawText(donorCity, M + 140, curY + 84, 'F1', 10, 15, 23, 42);
+            }
+            if (contactExtra) {
+                drawText("Contact / Note :", M + 14, curY + 102, 'F2', 9.5, 71, 85, 105);
+                drawWrapped(contactExtra, M + 140, curY + 102, 'F1', 9.5, 65, 12, 71, 85, 105);
+            }
+
+            curY += donorH + 16;
+
+            // 4. Détail du versement
+            const donH = 194;
+            setFillRgb(255, 255, 255);
+            setStrokeRgb(203, 213, 225);
+            cmds.push(`1 w ${rectTop(M, curY, W - M * 2, donH)} B`);
+
+            drawText("3. DÉTAIL DU VERSEMENT", M + 14, curY + 20, 'F2', 11, 30, 58, 138);
+
+            // Encadré montant émeraude
+            setFillRgb(236, 253, 245);
+            setStrokeRgb(110, 231, 183);
+            cmds.push(`1.2 w ${rectTop(M + 14, curY + 32, W - M * 2 - 28, 60)} B`);
+
+            const amountStr = formatEuroPdf(donor.donation);
+            const wordsStr = amountInFrenchWords(donor.donation);
+            drawText("MONTANT DU DON REÇU", M + 28, curY + 50, 'F2', 9.5, 4, 120, 87);
+            drawWrapped(`Somme en toutes lettres : ${wordsStr}`, M + 28, curY + 68, 'F1', 9.5, 58, 12, 15, 23, 42);
+            drawText(amountStr, W - M - 32 - (amountStr.length * 12), curY + 68, 'F2', 20, 4, 120, 87);
+
+            drawText("Date du versement :", M + 14, curY + 114, 'F2', 9.5, 71, 85, 105);
+            const timePart = donor.arrivedAt ? ` (passage à ${donor.arrivedAt})` : '';
+            drawText(`${dateDisplay}${timePart}`, M + 140, curY + 114, 'F2', 10.5, 15, 23, 42);
+
+            drawText("Forme du don :", M + 14, curY + 134, 'F2', 9.5, 71, 85, 105);
+            drawText("Don manuel / Versement direct", M + 140, curY + 134, 'F1', 10, 15, 23, 42);
+
+            drawText("Mode de versement :", M + 14, curY + 158, 'F2', 9.5, 71, 85, 105);
+            const methods = ['Espèces', 'Chèque', 'CB', 'Virement'];
+            let checkX = M + 140;
+            methods.forEach((method) => {
+                const isChecked = (donor.paymentMethod || 'Espèces') === method;
+                if (isChecked) {
+                    setFillRgb(30, 58, 138);
+                    setStrokeRgb(30, 58, 138);
+                    cmds.push(`1 w ${rectTop(checkX, curY + 148, 11, 11)} B`);
+                    drawText("X", checkX + 2.5, curY + 157, 'F2', 8.5, 255, 255, 255);
+                } else {
+                    setFillRgb(255, 255, 255);
+                    setStrokeRgb(100, 116, 139);
+                    cmds.push(`1 w ${rectTop(checkX, curY + 148, 11, 11)} B`);
+                }
+                drawText(method, checkX + 16, curY + 157.5, isChecked ? 'F2' : 'F1', 10, 15, 23, 42);
+                checkX += 92;
+            });
+
+            drawText("Référence reçu :", M + 14, curY + 180, 'F2', 9.5, 71, 85, 105);
+            drawText(receiptNumber, M + 140, curY + 180, 'F3', 10, 15, 23, 42);
+
+            curY += donH + 16;
+
+            // 5. Attestation & Signature
+            const attH = 176;
+            setFillRgb(239, 246, 255);
+            setStrokeRgb(203, 213, 225);
+            cmds.push(`1 w ${rectTop(M, curY, W - M * 2, attH)} B`);
+
+            drawText("4. ATTESTATION DE L'ORGANISME BÉNÉFICIAIRE", M + 14, curY + 20, 'F2', 11, 30, 58, 138);
+            drawWrapped(
+                "Le bénéficiaire certifie sur l'honneur que les dons et versements qu'il reçoit ouvrent droit à la réduction d'impôt prévue aux articles 200 ou 238 bis du Code Général des Impôts. Conservez ce reçu fiscal pour le présenter à l'administration fiscale en cas de demande.",
+                M + 14,
+                curY + 38,
+                'F1',
+                9.5,
+                88,
+                13,
+                15,
+                23,
+                42
+            );
+
+            // Cadre signature à droite
+            setFillRgb(255, 255, 255);
+            setStrokeRgb(203, 213, 225);
+            cmds.push(`1 w ${rectTop(W - M - 210, curY + 84, 196, 78)} B`);
+            drawText("Cachet et signature de l'organisme", W - M - 198, curY + 100, 'F2', 8.5, 71, 85, 105);
+
+            drawText(`Fait le : ${dateDisplay}`, M + 14, curY + 102, 'F1', 10, 15, 23, 42);
+            drawText("Signataire :", M + 14, curY + 122, 'F2', 9.5, 71, 85, 105);
+            drawText(orgInfo.signatoryName || DEFAULT_ORG_INFO.signatoryName, M + 14, curY + 138, 'F2', 10.5, 15, 23, 42);
+            drawText(orgInfo.signatoryTitle || DEFAULT_ORG_INFO.signatoryTitle, M + 14, curY + 153, 'F1', 9.5, 71, 85, 105);
+
+            // Pied de page
+            setStrokeRgb(203, 213, 225);
+            cmds.push(`0.8 w ${M.toFixed(2)} ${(48).toFixed(2)} m ${(W - M).toFixed(2)} ${(48).toFixed(2)} l S`);
+            drawText(`CollectePro • Reçu généré le ${timestampDisplay}`, M, H - 30, 'F1', 8.5, 100, 116, 139);
+            const pageLabel = `Page ${pageNum} / ${totalPages}`;
+            drawText(pageLabel, W - M - (pageLabel.length * 4.8), H - 30, 'F1', 8.5, 100, 116, 139);
+
+            return cmds.join('\n');
+        }
+
+        function buildTaxReceiptsPdfBytes(donors, orgInfo) {
+            const now = new Date();
+            const dateDisplay = now.toLocaleDateString('fr-FR');
+            const compactDate = now.toISOString().slice(0, 10).replace(/-/g, '');
+            const timestampDisplay = `${dateDisplay} à ${now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+
+            // Objets PDF :
+            // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Courier
+            // Puis pour chaque donateur i (0..N-1) : Page object (6 + 2*i), Content stream (7 + 2*i)
+            const objects = [];
+            const pageRefs = [];
+
+            objects.push("<< /Type /Catalog /Pages 2 0 R >>"); // 1
+            objects.push(""); // 2 (placeholder Pages)
+            objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"); // 3
+            objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"); // 4
+            objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"); // 5
+
+            donors.forEach((donor, idx) => {
+                const pageObjNum = 6 + idx * 2;
+                const contentObjNum = 7 + idx * 2;
+                pageRefs.push(`${pageObjNum} 0 R`);
+
+                const receiptNumber = `REC-${compactDate}-${String(idx + 1).padStart(3, '0')}`;
+                const stream = buildDonorReceiptStream(
+                    donor,
+                    orgInfo,
+                    receiptNumber,
+                    dateDisplay,
+                    timestampDisplay,
+                    idx + 1,
+                    donors.length
+                );
+
+                objects.push(
+                    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentObjNum} 0 R >>`
+                );
+                objects.push(
+                    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
+                );
+            });
+
+            objects[1] = `<< /Type /Pages /Kids [ ${pageRefs.join(' ')} ] /Count ${donors.length} >>`;
+
+            // Construction binaire exacte avec table xref
+            const chunks = ["%PDF-1.4\n"];
+            let byteOffset = chunks[0].length;
+            const offsets = [0];
+
+            objects.forEach((body, idx) => {
+                offsets.push(byteOffset);
+                const objStr = `${idx + 1} 0 obj\n${body}\nendobj\n`;
+                chunks.push(objStr);
+                byteOffset += objStr.length;
+            });
+
+            const xrefStart = byteOffset;
+            let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+            for (let i = 1; i <= objects.length; i++) {
+                xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+            }
+            const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+            chunks.push(xref, trailer);
+
+            const fullStr = chunks.join('');
+            const bytes = new Uint8Array(fullStr.length);
+            for (let i = 0; i < fullStr.length; i++) {
+                bytes[i] = fullStr.charCodeAt(i) & 0xFF;
+            }
+            return bytes;
+        }
+
+        function exportTaxReceiptsPdf() {
+            const donors = appState.contacts.filter(c => (Number(c.donation) || 0) > 0);
+            if (donors.length === 0) {
+                showToast("Enregistrez au moins un don (> 0 €) pour créer les reçus fiscaux PDF.", "warning");
+                return;
+            }
+
+            try {
+                const orgInfo = appState.orgInfo || DEFAULT_ORG_INFO;
+                const pdfBytes = buildTaxReceiptsPdfBytes(donors, orgInfo);
+                const fileDateStr = new Date().toISOString().slice(0, 10);
+                const fileName = `Recus_Fiscaux_${fileDateStr}.pdf`;
+
+                const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = fileName;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+                showToast(`PDF généré avec ${donors.length} page${donors.length > 1 ? 's' : ''} (${fileName}) !`, "success");
+            } catch (err) {
+                console.error("Erreur génération PDF:", err);
+                showToast("Erreur lors de la création du PDF des reçus fiscaux.", "error");
+            }
+        }
+
         // ==================== CARTOGRAPHIE LEAFLET (TUILES CARTODB + FALLBACK ESRI + ROUTE OSRM) ====================
         async function initOrUpdateMap() {
             const mapContainer = document.getElementById('leaflet-map');
@@ -2038,6 +2555,14 @@
             document.getElementById('sum-visited').textContent = visited;
             document.getElementById('sum-remaining').textContent = remaining;
             document.getElementById('sum-receipts').textContent = receipts;
+
+            const pdfLabel = document.getElementById('btn-export-pdf-label');
+            if (pdfLabel) {
+                pdfLabel.textContent = receipts > 0
+                    ? `CRÉER LES REÇUS FISCAUX PDF (${receipts})`
+                    : 'CRÉER LES REÇUS FISCAUX PDF';
+            }
+            syncOrgSettingsUI();
         }
 
         // ==================== RÉINITIALISATION ====================
@@ -2049,12 +2574,15 @@
         }
         function confirmResetApp() {
             localStorage.removeItem(STORAGE_KEY);
+            const keptOrg = appState.orgInfo ? { ...appState.orgInfo } : { ...DEFAULT_ORG_INFO };
             appState = {
                 startLocation: null,
                 contacts: [],
                 currentIndex: 0,
-                isOptimized: false
+                isOptimized: false,
+                orgInfo: keptOrg
             };
+            saveState();
             closeResetModal();
             document.getElementById('btn-export-opt').classList.add('hidden');
             renderAll();
